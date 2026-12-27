@@ -802,11 +802,17 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 },
         )
 
+        val updateFg: (FrameGenConfig) -> Unit = {
+            fg = it
+            settings.saveFrameGen(it)
+            MpvController.setFrameGenRuntime(it)
+            poke()
+        }
+
         AnimatedVisibility(visible = controlsVisible, enter = fadeIn(), exit = fadeOut()) {
             PlayerControls(
                 state = state,
                 title = activeRequest.title,
-                macros = macros,
                 fg = fg,
                 onBack = onBack,
                 onSeek = { MpvController.seekTo(it) },
@@ -814,7 +820,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 onSpeed = { MpvController.setSpeed(it); poke() },
                 onSubtitle = { MpvController.setSubtitle(it); poke() },
                 onAudio = { MpvController.setAudio(it); poke() },
-                onMacro = { MpvController.executeMacro(it); poke() },
+                onFgChange = updateFg,
                 onRotate = {
                     val next = nextOrientation90(context, manualOrientation)
                     manualOrientation = next
@@ -1148,7 +1154,6 @@ private fun FpsBadge(base: Double, delivered: Double, modifier: Modifier = Modif
 private fun PlayerControls(
     state: PlayerState,
     title: String,
-    macros: List<CustomMacro>,
     fg: FrameGenConfig,
     onBack: () -> Unit,
     onSeek: (Double) -> Unit,
@@ -1156,7 +1161,7 @@ private fun PlayerControls(
     onSpeed: (Double) -> Unit,
     onSubtitle: (String) -> Unit,
     onAudio: (String) -> Unit,
-    onMacro: (CustomMacro) -> Unit,
+    onFgChange: (FrameGenConfig) -> Unit,
     onRotate: () -> Unit,
     hasPrevious: Boolean,
     hasNext: Boolean,
@@ -1244,26 +1249,62 @@ private fun PlayerControls(
             Spacer(Modifier.weight(1f))
 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                if (macros.isNotEmpty()) {
-                    FlowRow(
-                        Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        macros.forEach { macro ->
-                            FilterChip(
-                                selected = MpvController.isMacroActive(macro, state.shaders),
-                                onClick = { onMacro(macro) },
-                                label = { Text(macro.label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = Color.White.copy(alpha = 0.14f),
-                                    labelColor = Color.White,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                            )
-                        }
+                // [PATCH-03] 移除原宏按钮行，替换为 FXFG 快捷调试选项（开关/倍率/着色器变体/光流分辨率）
+                val chipColors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.White.copy(alpha = 0.14f),
+                    labelColor = Color.White,
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                )
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = fg.enabled,
+                        onClick = { onFgChange(fg.copy(enabled = !fg.enabled)) },
+                        label = { Text(if (fg.enabled) "插帧: 开" else "插帧: 关") },
+                        colors = chipColors,
+                    )
+                    FilterChip(
+                        selected = fg.fillDisplay,
+                        onClick = { onFgChange(fg.copy(fillDisplay = true)) },
+                        label = { Text("自动") },
+                        colors = chipColors,
+                    )
+                    (2..6).forEach { m ->
+                        FilterChip(
+                            selected = !fg.fillDisplay && fg.multiplier == m,
+                            onClick = { onFgChange(fg.copy(fillDisplay = false, multiplier = m)) },
+                            label = { Text("${m}×") },
+                            colors = chipColors,
+                        )
                     }
+                    FilterChip(
+                        selected = !fg.performanceMode,
+                        onClick = { onFgChange(fg.copy(performanceMode = false)) },
+                        label = { Text("标准") },
+                        colors = chipColors,
+                    )
+                    FilterChip(
+                        selected = fg.performanceMode,
+                        onClick = { onFgChange(fg.copy(performanceMode = true)) },
+                        label = { Text("性能") },
+                        colors = chipColors,
+                    )
+                    FilterChip(
+                        selected = !fg.halfFlow,
+                        onClick = { onFgChange(fg.copy(halfFlow = false)) },
+                        label = { Text("全分辨率") },
+                        colors = chipColors,
+                    )
+                    FilterChip(
+                        selected = fg.halfFlow,
+                        onClick = { onFgChange(fg.copy(halfFlow = true)) },
+                        label = { Text("半分辨率") },
+                        colors = chipColors,
+                    )
                 }
                 Row(
                     Modifier.fillMaxWidth(),
