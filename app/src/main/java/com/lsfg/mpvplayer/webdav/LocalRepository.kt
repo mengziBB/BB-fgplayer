@@ -49,7 +49,7 @@ object LocalRepository {
                             url = contentUri.toString(),
                             isDirectory = false,
                             size = size,
-                            lastModified = modified,
+                            lastModified = modified.toString(),
                         ),
                     )
                 }
