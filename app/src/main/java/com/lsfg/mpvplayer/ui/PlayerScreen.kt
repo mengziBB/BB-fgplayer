@@ -11,9 +11,11 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings as AndroidSettings
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -233,7 +235,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var hintJob by remember { mutableStateOf<Job?>(null) }
     var longPressActive by remember { mutableStateOf(false) }
     var longPressPrevSpeed by remember { mutableStateOf(1.0) }
-    var manualLandscape by remember { mutableStateOf<Boolean?>(null) }
+    var manualOrientation by remember { mutableStateOf<Int?>(null) }
 
     fun showHint(text: String) {
         gestureHint = text
@@ -256,16 +258,15 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     val targetOrientation = when {
-        manualLandscape == true -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        manualLandscape == false -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        manualOrientation != null -> manualOrientation!!
         orientationMode == SettingsStore.ORIENTATION_SYSTEM ->
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         orientationMode == SettingsStore.ORIENTATION_LANDSCAPE ->
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         orientationMode == SettingsStore.ORIENTATION_PORTRAIT ->
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        landscapeVideo -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        landscapeVideo -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     }
 
     LaunchedEffect(targetOrientation) {
@@ -800,9 +801,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 onAudio = { MpvController.setAudio(it); poke() },
                 onMacro = { MpvController.executeMacro(it); poke() },
                 onRotate = {
-                    val currentlyLandscape = context.resources.configuration.orientation ==
-                        Configuration.ORIENTATION_LANDSCAPE
-                    manualLandscape = !currentlyLandscape
+                    val next = nextOrientation90(context, manualOrientation)
+                    manualOrientation = next
+                    showHint(orientationLabel(next))
+                    poke()
                 },
                 hasPrevious = siblingIndex > 0,
                 hasNext = siblingIndex in 0 until siblings.lastIndex,
@@ -1785,4 +1787,89 @@ private fun InfoLine(label: String, value: String) {
             textAlign = TextAlign.End,
         )
     }
+}
+
+private fun currentDisplayRotation(context: Context): Int {
+    val activity = context as? Activity
+    val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        activity?.display
+    } else {
+        @Suppress("DEPRECATION")
+        activity?.windowManager?.defaultDisplay
+    }
+    return display?.rotation ?: Surface.ROTATION_0
+}
+
+private fun isNaturalLandscape(context: Context, rotation: Int): Boolean {
+    val orientation = context.resources.configuration.orientation
+    val isRotated = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+    return if (isRotated) {
+        orientation == Configuration.ORIENTATION_PORTRAIT
+    } else {
+        orientation == Configuration.ORIENTATION_LANDSCAPE
+    }
+}
+
+private fun rotationToOrientation(context: Context, rotation: Int): Int {
+    val naturalLandscape = isNaturalLandscape(context, rotation)
+    return when (rotation) {
+        Surface.ROTATION_0 -> if (naturalLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        Surface.ROTATION_90 -> if (naturalLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        Surface.ROTATION_180 -> if (naturalLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+        }
+        Surface.ROTATION_270 -> if (naturalLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+        }
+        else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+    }
+}
+
+private fun nextOrientation90(context: Context, currentOrientation: Int?): Int {
+    val currentRotation = when (currentOrientation) {
+        ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+        ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+        ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> {
+            val naturalLandscape = isNaturalLandscape(context, currentDisplayRotation(context))
+            if (naturalLandscape) {
+                when (currentOrientation) {
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Surface.ROTATION_0
+                    ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> Surface.ROTATION_90
+                    ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> Surface.ROTATION_180
+                    else -> Surface.ROTATION_270
+                }
+            } else {
+                when (currentOrientation) {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> Surface.ROTATION_0
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Surface.ROTATION_90
+                    ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> Surface.ROTATION_180
+                    else -> Surface.ROTATION_270
+                }
+            }
+        }
+        else -> currentDisplayRotation(context)
+    }
+    val nextRotation = (currentRotation + 1) % 4
+    return rotationToOrientation(context, nextRotation)
+}
+
+private fun orientationLabel(orientation: Int): String = when (orientation) {
+    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> "横屏"
+    ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> "反向横屏"
+    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> "竖屏"
+    ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> "反向竖屏"
+    else -> "自动旋转"
 }
