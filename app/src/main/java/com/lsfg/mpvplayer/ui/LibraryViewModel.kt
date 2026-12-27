@@ -188,7 +188,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         SOURCE_LOCAL -> {
                             val root = localRoot(key)
                                 ?: throw IllegalStateException("本地文件夹已被移除")
-                            LocalRepository.list(getApplication(), root.treeUri, url)
+                            // [PATCH-05] 整机视频源走 MediaStore 扫描，手动文件夹保持 SAF 读取
+                            if (root.treeUri == LocalRepository.DEVICE_VIDEOS_URI) {
+                                LocalRepository.scanDeviceVideos(getApplication())
+                            } else {
+                                LocalRepository.list(getApplication(), root.treeUri, url)
+                            }
                         }
                         else -> {
                             val conn = webdavConn(key)

@@ -1087,18 +1087,23 @@ private suspend fun loadPlayableSiblings(
         key.startsWith("l:") -> {
             val root = settings.localRoots().firstOrNull { "l:${it.id}" == key }
                 ?: return emptyList()
-            val treeUri = Uri.parse(root.treeUri)
-            val fileUri = Uri.parse(req.url)
-            val fileDocId = runCatching {
-                DocumentsContract.getDocumentId(fileUri)
-            }.getOrNull() ?: return emptyList()
-            val parentId = fileDocId.substringBeforeLast('/', "")
-            val parentUri = if (parentId.isBlank() || parentId == fileDocId) {
-                treeUri
+            // [PATCH-05] 整机视频源切集时直接从 MediaStore 读取列表
+            if (root.treeUri == LocalRepository.DEVICE_VIDEOS_URI) {
+                LocalRepository.scanDeviceVideos(context)
             } else {
-                DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+                val treeUri = Uri.parse(root.treeUri)
+                val fileUri = Uri.parse(req.url)
+                val fileDocId = runCatching {
+                    DocumentsContract.getDocumentId(fileUri)
+                }.getOrNull() ?: return emptyList()
+                val parentId = fileDocId.substringBeforeLast('/', "")
+                val parentUri = if (parentId.isBlank() || parentId == fileDocId) {
+                    treeUri
+                } else {
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+                }
+                LocalRepository.list(context, root.treeUri, parentUri.toString())
             }
-            LocalRepository.list(context, root.treeUri, parentUri.toString())
         }
         else -> return emptyList()
     }

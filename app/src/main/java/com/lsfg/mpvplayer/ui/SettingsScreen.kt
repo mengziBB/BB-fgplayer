@@ -1,12 +1,15 @@
 package com.lsfg.mpvplayer.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -153,6 +156,32 @@ fun SettingsScreen(onBack: () -> Unit) {
         if (uri != null) {
             vm.addLocalRoot(uri)
             Toast.makeText(context, "已添加本地文件夹", Toast.LENGTH_SHORT).show()
+        }
+    }
+    // [PATCH-05] 自动扫描整机视频媒体：按系统版本申请视频读取权限
+    val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_VIDEO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            vm.addDeviceVideosRoot()
+            Toast.makeText(context, "已添加「整机视频」媒体源", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "未授予读取视频权限，无法自动扫描", Toast.LENGTH_LONG).show()
+        }
+    }
+    fun startDeviceVideoScan() {
+        val granted = ContextCompat.checkSelfPermission(context, mediaPermission) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            vm.addDeviceVideosRoot()
+            Toast.makeText(context, "已添加「整机视频」媒体源", Toast.LENGTH_SHORT).show()
+        } else {
+            mediaPermissionLauncher.launch(mediaPermission)
         }
     }
     var confIssues by remember { mutableStateOf<List<String>?>(null) }
@@ -311,7 +340,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             item {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                FlowRow(
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    // [PATCH-05] 保留手动添加文件夹，并新增自动扫描整机视频媒体按钮
+                    OutlinedButton(onClick = { startDeviceVideoScan() }) {
+                        Icon(Icons.Filled.Memory, contentDescription = null)
+                        Text("自动扫描整机视频")
+                    }
                     OutlinedButton(onClick = { folderPicker.launch(null) }) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Text("添加文件夹")

@@ -122,6 +122,18 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(localRoots = settings.localRoots()) }
     }
 
+    // [PATCH-05] 添加整机视频自动扫描源
+    fun addDeviceVideosRoot() {
+        settings.upsertLocalRoot(
+            LocalRoot(
+                id = com.lsfg.mpvplayer.webdav.LocalRepository.DEVICE_VIDEOS_ID,
+                name = "整机视频",
+                treeUri = com.lsfg.mpvplayer.webdav.LocalRepository.DEVICE_VIDEOS_URI,
+            ),
+        )
+        _state.update { it.copy(localRoots = settings.localRoots()) }
+    }
+
     private fun queryTreeName(uri: Uri): String? {
         val app = getApplication<Application>()
         val docId = DocumentsContract.getTreeDocumentId(uri)
