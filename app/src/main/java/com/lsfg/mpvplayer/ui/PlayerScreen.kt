@@ -153,6 +153,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var siblingIndex by remember { mutableStateOf(-1) }
     var loaded by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
+    // [PATCH-02] UI 交互触发计数，每次操作递增以重置 3 秒自动隐藏倒计时
+    var controlsInteraction by remember { mutableStateOf(0) }
     var sheet by remember { mutableStateOf(PlayerSheet.None) }
     var resumePrompt by remember { mutableStateOf<Double?>(null) }
     var errorDismissed by remember { mutableStateOf(false) }
@@ -305,6 +307,15 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
 
     fun poke() {
         controlsVisible = true
+        controlsInteraction++
+    }
+
+    // [PATCH-02] 全屏播放或暂停期间，无弹层打开时 3 秒自动隐藏 UI
+    LaunchedEffect(controlsVisible, controlsInteraction, sheet, state.paused) {
+        if (controlsVisible && sheet == PlayerSheet.None) {
+            delay(3_000)
+            controlsVisible = false
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -667,7 +678,11 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = {
-                            controlsVisible = !controlsVisible
+                            if (controlsVisible) {
+                                controlsVisible = false
+                            } else {
+                                poke()
+                            }
                         },
                         onDoubleTap = {
                             MpvController.togglePause()
