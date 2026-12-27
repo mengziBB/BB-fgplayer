@@ -355,6 +355,12 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_ORIENTATION, v).apply()
     }
 
+    // [PATCH-07] 媒体库目录视图模式，默认缩略图模式
+    fun libraryGridMode(): Boolean = prefs.getBoolean(KEY_LIBRARY_GRID_MODE, true)
+    fun setLibraryGridMode(grid: Boolean) {
+        prefs.edit().putBoolean(KEY_LIBRARY_GRID_MODE, grid).apply()
+    }
+
     fun backgroundPlayMode(): String =
         prefs.getString(KEY_BACKGROUND_PLAY, BACKGROUND_PAUSE) ?: BACKGROUND_PAUSE
     fun setBackgroundPlayMode(v: String) {
@@ -473,6 +479,7 @@ class SettingsStore(context: Context) {
         const val FPS_POSITION_BOTTOM_RIGHT = "bottom_right"
         private const val KEY_AUTO_NEXT = "auto_next"
         private const val KEY_ORIENTATION = "orientation_mode"
+        private const val KEY_LIBRARY_GRID_MODE = "library_grid_mode"
         private const val KEY_BACKGROUND_PLAY = "background_play"
         const val BACKGROUND_PAUSE = "pause"
         const val BACKGROUND_CONTINUE = "continue_audio"

@@ -1,23 +1,32 @@
 package com.lsfg.mpvplayer.ui
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,6 +34,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MusicNote
@@ -32,8 +42,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SortByAlpha
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,11 +65,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,6 +91,7 @@ import com.lsfg.mpvplayer.util.formatTime
 import com.lsfg.mpvplayer.util.isAudioFile
 import com.lsfg.mpvplayer.util.isPlayableMedia
 import com.lsfg.mpvplayer.util.isVideoFile
+import com.lsfg.mpvplayer.webdav.LocalRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,6 +170,13 @@ fun LibraryScreen(
                             },
                         )
                     }
+                }
+                // [PATCH-07] 切换缩略图网格 / 列表模式（默认缩略图模式）
+                IconButton(onClick = { vm.toggleGridMode() }) {
+                    Icon(
+                        if (state.gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
+                        contentDescription = if (state.gridMode) "切换为列表模式" else "切换为缩略图模式",
+                    )
                 }
                 IconButton(onClick = { vm.refresh() }) {
                     Icon(Icons.Filled.Refresh, contentDescription = "刷新")
@@ -284,6 +309,37 @@ fun LibraryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                else if (state.gridMode) {
+                    val gridState = rememberLazyGridState()
+                    val onEntryClick: (MediaEntry) -> Unit = { entry ->
+                        if (entry.isDirectory) {
+                            vm.openDirectory(entry)
+                        } else if (isPlayableMedia(entry.name)) {
+                            onPlay(
+                                PlayerRequest(
+                                    title = entry.name,
+                                    url = entry.url,
+                                    headers = vm.headersForCurrent(),
+                                    subtitles = findSubtitlesFor(entry, state.rawEntries),
+                                    sourceKey = state.selectedKey ?: "",
+                                ),
+                            )
+                        }
+                    }
+                    // [PATCH-07] 默认缩略图网格模式（文件夹卡片 + 视频预览缩略图）
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 150.dp),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        gridItems(state.entries, key = { it.url }) { entry ->
+                            MediaGridCard(entry) { onEntryClick(entry) }
+                        }
+                    }
+                }
                 else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     items(state.entries, key = { it.url }) { entry ->
                         MediaRow(entry) {
@@ -402,21 +458,33 @@ private fun SourceSelector(state: LibraryUiState, onSelect: (String) -> Unit) {
 }
 
 @Composable
-private fun MediaRow(entry: MediaEntry, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = {
-            Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        supportingContent = {
-            val sub = if (entry.isDirectory) "文件夹" else {
-                listOfNotNull(
-                    fileExt(entry.name).uppercase().ifBlank { null },
-                    formatSize(entry.size).ifBlank { null },
-                ).joinToString(" · ")
-            }
-            if (sub.isNotBlank()) Text(sub)
-        },
-        leadingContent = {
+private fun VideoThumbnailBox(
+    entry: MediaEntry,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val thumb by produceState<Bitmap?>(initialValue = null, entry.url) {
+        value = if (!entry.isDirectory && isVideoFile(entry.name) && entry.url.startsWith("content://")) {
+            LocalRepository.loadVideoThumbnail(context.applicationContext, entry.url)
+        } else {
+            null
+        }
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumb
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = entry.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
             Icon(
                 if (entry.isDirectory) Icons.Filled.Folder else {
                     when {
@@ -428,8 +496,95 @@ private fun MediaRow(entry: MediaEntry, onClick: () -> Unit) {
                 contentDescription = null,
                 tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(if (entry.isDirectory) 42.dp else 32.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun MediaGridCard(entry: MediaEntry, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        ),
+    ) {
+        Column(Modifier.padding(8.dp)) {
+            VideoThumbnailBox(
+                entry = entry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                entry.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val sub = if (entry.isDirectory) {
+                if (entry.size > 0) "文件夹 · ${formatSize(entry.size)}" else "文件夹"
+            } else {
+                listOfNotNull(
+                    fileExt(entry.name).uppercase().ifBlank { null },
+                    formatSize(entry.size).ifBlank { null },
+                ).joinToString(" · ")
+            }
+            if (sub.isNotBlank()) {
+                Text(
+                    sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaRow(entry: MediaEntry, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = {
+            Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        supportingContent = {
+            val sub = if (entry.isDirectory) {
+                if (entry.size > 0) "文件夹 · ${formatSize(entry.size)}" else "文件夹"
+            } else {
+                listOfNotNull(
+                    fileExt(entry.name).uppercase().ifBlank { null },
+                    formatSize(entry.size).ifBlank { null },
+                ).joinToString(" · ")
+            }
+            if (sub.isNotBlank()) Text(sub)
+        },
+        leadingContent = {
+            if (!entry.isDirectory && isVideoFile(entry.name) && entry.url.startsWith("content://")) {
+                VideoThumbnailBox(
+                    entry = entry,
+                    modifier = Modifier.size(width = 64.dp, height = 36.dp),
+                )
+            } else {
+                Icon(
+                    if (entry.isDirectory) Icons.Filled.Folder else {
+                        when {
+                            isVideoFile(entry.name) -> Icons.Outlined.Movie
+                            isAudioFile(entry.name) -> Icons.Filled.MusicNote
+                            else -> Icons.Filled.InsertDriveFile
+                        }
+                    },
+                    contentDescription = null,
+                    tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
         },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier

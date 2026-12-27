@@ -1087,9 +1087,14 @@ private suspend fun loadPlayableSiblings(
         key.startsWith("l:") -> {
             val root = settings.localRoots().firstOrNull { "l:${it.id}" == key }
                 ?: return emptyList()
-            // [PATCH-05] 整机视频源切集时直接从 MediaStore 读取列表
+            // [PATCH-07] 整机视频源切集时仅在当前所属文件夹内切换
             if (root.treeUri == LocalRepository.DEVICE_VIDEOS_URI) {
-                LocalRepository.scanDeviceVideos(context)
+                val bucketId = LocalRepository.findBucketIdForVideo(context, req.url)
+                if (bucketId != null) {
+                    LocalRepository.listDeviceVideosInBucket(context, bucketId)
+                } else {
+                    LocalRepository.scanDeviceVideos(context)
+                }
             } else {
                 val treeUri = Uri.parse(root.treeUri)
                 val fileUri = Uri.parse(req.url)

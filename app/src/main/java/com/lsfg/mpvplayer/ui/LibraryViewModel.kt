@@ -47,6 +47,7 @@ data class LibraryUiState(
     val query: String = "",
     val sortAsc: Boolean = true,
     val sortMode: String = "name",
+    val gridMode: Boolean = true,
     val scrollIndex: Int = 0,
     val currentUrl: String = "",
     val currentTitle: String = "",
@@ -65,7 +66,7 @@ private data class DirCache(
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = (app as LsfgApp).settings
-    private val _state = MutableStateFlow(LibraryUiState())
+    private val _state = MutableStateFlow(LibraryUiState(gridMode = settings.libraryGridMode()))
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
 
     private val dirCache = HashMap<String, DirCache>()
@@ -75,6 +76,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadSources()
+    }
+
+    // [PATCH-07] 切换媒体库缩略图网格 / 列表模式并持久化
+    fun toggleGridMode() {
+        val next = !_state.value.gridMode
+        settings.setLibraryGridMode(next)
+        _state.update { it.copy(gridMode = next) }
     }
 
     fun loadSources() {
@@ -188,9 +196,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         SOURCE_LOCAL -> {
                             val root = localRoot(key)
                                 ?: throw IllegalStateException("本地文件夹已被移除")
-                            // [PATCH-05] 整机视频源走 MediaStore 扫描，手动文件夹保持 SAF 读取
+                            // [PATCH-07] 整机视频源根目录显示文件夹，进入后显示该文件夹视频
                             if (root.treeUri == LocalRepository.DEVICE_VIDEOS_URI) {
-                                LocalRepository.scanDeviceVideos(getApplication())
+                                LocalRepository.scanDeviceVideosByUrl(getApplication(), url)
                             } else {
                                 LocalRepository.list(getApplication(), root.treeUri, url)
                             }
