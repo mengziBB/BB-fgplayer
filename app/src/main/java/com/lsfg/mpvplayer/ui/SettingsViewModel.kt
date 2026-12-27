@@ -33,7 +33,7 @@ data class SettingsUiState(
     val fpsOverlayEnabled: Boolean = true,
     val fpsOverlayPosition: String = SettingsStore.FPS_POSITION_TOP_RIGHT,
     val autoNextEnabled: Boolean = true,
-    val orientationMode: String = SettingsStore.ORIENTATION_AUTO,
+    val orientationMode: String = SettingsStore.ORIENTATION_SYSTEM,
     val backgroundPlayMode: String = SettingsStore.BACKGROUND_PAUSE,
     val dynamicColor: Boolean = true,
     val darkMode: Int = 0,
@@ -313,14 +313,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetPlaybackDefaults() {
         settings.setAutoNextEnabled(true)
-        settings.setOrientationMode(SettingsStore.ORIENTATION_AUTO)
+        settings.setOrientationMode(SettingsStore.ORIENTATION_SYSTEM)
         settings.setBackgroundPlayMode(SettingsStore.BACKGROUND_PAUSE)
         settings.setSubDelay(0.0)
         settings.setSubFontSize(-1.0)
         _state.update {
             it.copy(
                 autoNextEnabled = true,
-                orientationMode = SettingsStore.ORIENTATION_AUTO,
+                orientationMode = SettingsStore.ORIENTATION_SYSTEM,
                 backgroundPlayMode = SettingsStore.BACKGROUND_PAUSE,
             )
         }
@@ -410,7 +410,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (root.has("orientationMode")) {
             setOrientationMode(
-                root.optString("orientationMode", SettingsStore.ORIENTATION_AUTO),
+                root.optString("orientationMode", SettingsStore.ORIENTATION_SYSTEM),
             )
         }
         if (root.has("backgroundPlayMode")) {

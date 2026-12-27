@@ -217,11 +217,11 @@ class SettingsStore(context: Context) {
 
     fun nextMacroId(): Int = (macros().maxOfOrNull { it.id } ?: 0) + 1
 
-    // ---------------- Frame generation ----------------
+    // [PATCH-06] 默认开启插帧，默认固定 2 倍率
     fun frameGen(): FrameGenConfig = FrameGenConfig(
-        enabled = prefs.getBoolean(KEY_FG_ENABLED, false),
+        enabled = prefs.getBoolean(KEY_FG_ENABLED, true),
         multiplier = prefs.getInt(KEY_FG_MULT, 2).coerceIn(2, 6),
-        fillDisplay = prefs.getBoolean(KEY_FG_FILL, true),
+        fillDisplay = prefs.getBoolean(KEY_FG_FILL, false),
         halfFlow = prefs.getFloat(KEY_FG_FLOW, 0.5f) <= 0.5f,
         performanceMode = prefs.getBoolean(KEY_FG_PERF, false),
         wideMotion = prefs.getBoolean(KEY_FG_WIDE, false),
@@ -348,8 +348,9 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_NEXT, v).apply()
     }
 
+    // [PATCH-06] 屏幕方向默认改为跟随系统
     fun orientationMode(): String =
-        prefs.getString(KEY_ORIENTATION, ORIENTATION_AUTO) ?: ORIENTATION_AUTO
+        prefs.getString(KEY_ORIENTATION, ORIENTATION_SYSTEM) ?: ORIENTATION_SYSTEM
     fun setOrientationMode(v: String) {
         prefs.edit().putString(KEY_ORIENTATION, v).apply()
     }

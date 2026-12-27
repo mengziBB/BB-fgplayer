@@ -1289,25 +1289,25 @@ private fun PlayerControls(
                     FilterChip(
                         selected = !fg.performanceMode,
                         onClick = { onFgChange(fg.copy(performanceMode = false)) },
-                        label = { Text("标准") },
+                        label = { Text("着色器: 标准") },
                         colors = chipColors,
                     )
                     FilterChip(
                         selected = fg.performanceMode,
                         onClick = { onFgChange(fg.copy(performanceMode = true)) },
-                        label = { Text("性能") },
+                        label = { Text("着色器: 性能") },
                         colors = chipColors,
                     )
                     FilterChip(
                         selected = !fg.halfFlow,
                         onClick = { onFgChange(fg.copy(halfFlow = false)) },
-                        label = { Text("全分辨率") },
+                        label = { Text("光流: 全分辨率") },
                         colors = chipColors,
                     )
                     FilterChip(
                         selected = fg.halfFlow,
                         onClick = { onFgChange(fg.copy(halfFlow = true)) },
-                        label = { Text("半分辨率") },
+                        label = { Text("光流: 半分辨率") },
                         colors = chipColors,
                     )
                 }
@@ -1850,6 +1850,14 @@ private fun InfoLine(label: String, value: String) {
     }
 }
 
+// [PATCH-06] 固定四向 90° 循环：横屏 -> 竖屏 -> 反向横屏 -> 反向竖屏 -> 横屏
+private val ORIENTATION_CYCLE_90 = intArrayOf(
+    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+    ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+    ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,
+)
+
 private fun currentDisplayRotation(context: Context): Int {
     val activity = context as? Activity
     val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1861,70 +1869,20 @@ private fun currentDisplayRotation(context: Context): Int {
     return display?.rotation ?: Surface.ROTATION_0
 }
 
-private fun isNaturalLandscape(context: Context, rotation: Int): Boolean {
-    val orientation = context.resources.configuration.orientation
-    val isRotated = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
-    return if (isRotated) {
-        orientation == Configuration.ORIENTATION_PORTRAIT
-    } else {
-        orientation == Configuration.ORIENTATION_LANDSCAPE
-    }
-}
-
-private fun rotationToOrientation(context: Context, rotation: Int): Int {
-    val naturalLandscape = isNaturalLandscape(context, rotation)
-    return when (rotation) {
-        Surface.ROTATION_0 -> if (naturalLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-        Surface.ROTATION_90 -> if (naturalLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        }
-        Surface.ROTATION_180 -> if (naturalLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-        }
-        Surface.ROTATION_270 -> if (naturalLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-        }
-        else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-    }
-}
-
 private fun nextOrientation90(context: Context, currentOrientation: Int?): Int {
-    val currentRotation = when (currentOrientation) {
-        ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
-        ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
-        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
-        ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> {
-            val naturalLandscape = isNaturalLandscape(context, currentDisplayRotation(context))
-            if (naturalLandscape) {
-                when (currentOrientation) {
-                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Surface.ROTATION_0
-                    ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> Surface.ROTATION_90
-                    ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> Surface.ROTATION_180
-                    else -> Surface.ROTATION_270
-                }
-            } else {
-                when (currentOrientation) {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> Surface.ROTATION_0
-                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Surface.ROTATION_90
-                    ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> Surface.ROTATION_180
-                    else -> Surface.ROTATION_270
-                }
-            }
+    val idx = ORIENTATION_CYCLE_90.indexOf(currentOrientation ?: -1)
+    val startIdx = if (idx >= 0) {
+        idx
+    } else {
+        val rotation = currentDisplayRotation(context)
+        val cfgOrientation = context.resources.configuration.orientation
+        if (cfgOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+            if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_90) 0 else 2
+        } else {
+            if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_270) 1 else 3
         }
-        else -> currentDisplayRotation(context)
     }
-    val nextRotation = (currentRotation + 1) % 4
-    return rotationToOrientation(context, nextRotation)
+    return ORIENTATION_CYCLE_90[(startIdx + 1) % ORIENTATION_CYCLE_90.size]
 }
 
 private fun orientationLabel(orientation: Int): String = when (orientation) {

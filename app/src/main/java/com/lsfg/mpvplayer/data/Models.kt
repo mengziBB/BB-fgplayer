@@ -56,9 +56,9 @@ data class TrackMemory(
 )
 
 data class FrameGenConfig(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val multiplier: Int = 2,
-    val fillDisplay: Boolean = true,
+    val fillDisplay: Boolean = false,
     val halfFlow: Boolean = true,
     val performanceMode: Boolean = false,
     val wideMotion: Boolean = false,
