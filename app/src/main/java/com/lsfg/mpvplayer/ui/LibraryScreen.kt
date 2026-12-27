@@ -71,7 +71,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -309,7 +312,7 @@ fun LibraryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                else if (state.gridMode) {
+                state.gridMode -> {
                     val gridState = rememberLazyGridState()
                     val onEntryClick: (MediaEntry) -> Unit = { entry ->
                         if (entry.isDirectory) {
@@ -478,10 +481,25 @@ private fun VideoThumbnailBox(
     ) {
         val bmp = thumb
         if (bmp != null) {
+            val imageBitmap = bmp.asImageBitmap()
+            // [PATCH-09] 底层毛玻璃模糊填充 + 顶层完整 Fit 显示（不裁切视频画面）
             Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = entry.name,
+                bitmap = imageBitmap,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.25f)),
+            )
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = entry.name,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -517,7 +535,8 @@ private fun MediaGridCard(entry: MediaEntry, onClick: () -> Unit) {
                 entry = entry,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
+                    // [PATCH-09] 缩略图比例改为 1:1
+                    .aspectRatio(1f),
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -547,6 +566,18 @@ private fun MediaGridCard(entry: MediaEntry, onClick: () -> Unit) {
     }
 }
 
+// [PATCH-08] 列表模式改为纯文字展示（名称 + 类型/大小/日期），不显示缩略图
+private fun formatEntryDate(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val millis = trimmed.toLongOrNull() ?: return trimmed
+    if (millis <= 0L) return ""
+    return runCatching {
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(millis))
+    }.getOrDefault("")
+}
+
 @Composable
 private fun MediaRow(entry: MediaEntry, onClick: () -> Unit) {
     ListItem(
@@ -554,37 +585,21 @@ private fun MediaRow(entry: MediaEntry, onClick: () -> Unit) {
             Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         supportingContent = {
+            val date = formatEntryDate(entry.lastModified).ifBlank { null }
             val sub = if (entry.isDirectory) {
-                if (entry.size > 0) "文件夹 · ${formatSize(entry.size)}" else "文件夹"
+                listOfNotNull(
+                    "文件夹",
+                    formatSize(entry.size).ifBlank { null },
+                    date,
+                ).joinToString(" · ")
             } else {
                 listOfNotNull(
                     fileExt(entry.name).uppercase().ifBlank { null },
                     formatSize(entry.size).ifBlank { null },
+                    date,
                 ).joinToString(" · ")
             }
             if (sub.isNotBlank()) Text(sub)
-        },
-        leadingContent = {
-            if (!entry.isDirectory && isVideoFile(entry.name) && entry.url.startsWith("content://")) {
-                VideoThumbnailBox(
-                    entry = entry,
-                    modifier = Modifier.size(width = 64.dp, height = 36.dp),
-                )
-            } else {
-                Icon(
-                    if (entry.isDirectory) Icons.Filled.Folder else {
-                        when {
-                            isVideoFile(entry.name) -> Icons.Outlined.Movie
-                            isAudioFile(entry.name) -> Icons.Filled.MusicNote
-                            else -> Icons.Filled.InsertDriveFile
-                        }
-                    },
-                    contentDescription = null,
-                    tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
         },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier
