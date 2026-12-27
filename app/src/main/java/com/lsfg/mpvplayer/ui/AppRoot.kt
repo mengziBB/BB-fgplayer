@@ -31,12 +31,12 @@ fun AppRoot() {
     }
     val context = LocalContext.current
 
-    // Home/library/settings stay upright: ignore device rotation tilt there.
+    // [PATCH-04] 主界面（媒体库/历史/设置）启用全四向重力感应，支持横屏且切集不再闪回竖屏
     LaunchedEffect(player) {
         if (player == null) {
             val activity = context as? Activity ?: return@LaunchedEffect
-            if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             }
         }
     }
