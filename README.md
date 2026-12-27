@@ -1,12 +1,14 @@
-# BBplayer
+# BB-fgplayer
 
-> BBplayer（原 MPV-FXFG Standalone）——基于 Android MPV + Frayxel（FXFG）Vulkan Compute 实时插帧的独立归档与可复现构建仓库（非 Fork），锁定上游工程，防止后续仓库变动或消失影响构建与溯源。
+> BB-fgplayer（原 MPV-FXFG Standalone / BBplayer）——基于 Android MPV + Frayxel（FXFG）Vulkan Compute 实时插帧的独立归档与可复现构建仓库（非 Fork），锁定上游工程，防止后续仓库变动或消失影响构建与溯源。
 
-## BBplayer v1.0.4 更新摘要
+## BB-fgplayer v1.1.0 更新摘要（2026-12-27，versionCode 10）
 
-- **播放器**：支持 360° 步进旋转并修复 180° 跳变；全屏播放/暂停 3 秒自动隐藏 UI；进度条上方替换为 FXFG 快捷调试选项（着色器/光流）；默认开启插帧 2×、默认跟随系统方向；主界面启用 `FULL_SENSOR` 横屏。
-- **媒体库**：自动扫描整机视频并按文件夹分类；默认 1:1 毛玻璃完整预览缩略图网格 + 纯文字列表模式（名称/大小/日期）；长按整机视频中的文件夹会弹出确认框，点击「是」后才排除；设置页仅保留「已排除的文件夹目录」入口，点进去可查看完整列表并一键还原。
-- **品牌**：软件与项目更名为 BBplayer，并启用全新的 BBplayer 应用图标（自适应图标 + 各密度 mipmap）。
+- **品牌与包名**：项目、软件显示名、应用标签、主题、配置导出前缀、截图目录与 User-Agent 统一更名为 **BB-fgplayer**；Android `applicationId` / `namespace` 改为 `com.bbfg.player`（全新应用，不能覆盖安装旧 BBplayer，旧数据不会自动迁移）。
+- **播放器**：支持 360° 步进旋转并修复 90°/180° 转向跳变；全屏播放/暂停 3 秒自动隐藏 UI；进度条上方替换为 FXFG 快捷调试选项（着色器/光流）；默认开启插帧 2×、默认跟随系统方向；主界面启用 `FULL_SENSOR` 横屏与四向重力感应。
+- **媒体库**：自动扫描整机视频并按文件夹分类；默认 1:1 毛玻璃完整预览缩略图网格 + 纯文字列表模式（名称/大小/日期）；长按整机视频中的文件夹会弹出「是/否」确认框，仅点击「是」才排除；设置页仅保留「已排除的文件夹目录」入口，点进去可查看完整列表并逐个还原。
+- **品牌图标**：启用全新的 BB-fgplayer 应用图标（自适应图标 + 各密度 mipmap）。
+- **版本**：`versionName = 1.1.0`，`versionCode = 10`，`minSdk = 28`，`targetSdk/compileSdk = 35`，仅 `arm64-v8a`。
 
 > 以下开源溯源说明与历史修复/构建记录保留原 MPV-FXFG 名称与内容不变。
 
@@ -50,7 +52,13 @@ MPV-FXFG-Standalone/
 
 ## 2. APK 下载指引
 
-请前往本仓库的 **Releases** 页面下载 tag **`v1.0.3-fxfg`** 下的附件（均为 `arm64-v8a`）：
+请前往本仓库的 **Releases** 页面下载最新 tag **`v1.1.0`** 下的附件（`arm64-v8a` Debug 构建，`applicationId = com.bbfg.player`）：
+
+| 附件 | 用途 | 签名 |
+| --- | --- | --- |
+| `BB-fgplayer_1.1.0_vc10_debug_arm64-v8a.apk` | BB-fgplayer v1.1.0 最新测试包 | Android Debug 默认测试证书（v2） |
+
+以下为更早的历史 Release（`v1.0.3-fxfg`，旧包名 `com.fxfg.mpvplayer`）附件，保留用于溯源：
 
 | 附件 | 用途 | 签名 |
 | --- | --- | --- |

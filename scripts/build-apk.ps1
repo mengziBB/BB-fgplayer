@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    使用本机或便携工具链构建 MPV-FXFG-Standalone 的 APK（仅 Windows + PowerShell 7 / pwsh）。
+    使用本机或便携工具链构建 BB-fgplayer 的 APK（仅 Windows + PowerShell 7 / pwsh）。
 
 .DESCRIPTION
     脚本不包含任何账号、密码、密钥或个人路径；通过参数或环境变量定位 JDK 17、Android SDK 与 Gradle。

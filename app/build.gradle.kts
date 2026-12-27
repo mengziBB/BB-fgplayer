@@ -23,16 +23,16 @@ val releaseKeyAlias = signingValue("fxfg.keyAlias", "FXFG_KEY_ALIAS")
 val releaseKeyPassword = signingValue("fxfg.keyPassword", "FXFG_KEY_PASSWORD")
 
 android {
-    namespace = "com.lsfg.mpvplayer"
+    namespace = "com.bbfg.player"
     compileSdk = 35
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        applicationId = "com.fxfg.mpvplayer"
+        applicationId = "com.bbfg.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.0.4"
+        versionCode = 10
+        versionName = "1.1.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

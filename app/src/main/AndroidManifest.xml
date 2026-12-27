@@ -23,7 +23,7 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true"
-        android:theme="@style/Theme.LSFGPlayer">
+        android:theme="@style/Theme.BBFgPlayer">
 
         <activity
             android:name=".MainActivity"
@@ -31,7 +31,7 @@
             android:launchMode="singleTask"
             android:screenOrientation="fullSensor"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
-            android:theme="@style/Theme.LSFGPlayer">
+            android:theme="@style/Theme.BBFgPlayer">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
