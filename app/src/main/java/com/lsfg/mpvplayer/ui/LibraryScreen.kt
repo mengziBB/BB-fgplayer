@@ -111,19 +111,13 @@ fun LibraryScreen(
     val listState = rememberLazyListState()
     var showUrlDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var pendingExcludeFolder by remember { mutableStateOf<MediaEntry?>(null) }
     val store = remember { (context.applicationContext as LsfgApp).settings }
     var history by remember { mutableStateOf(store.history()) }
     val atDeviceVideoRoot = state.isLocal && state.currentUrl == LocalRepository.DEVICE_VIDEOS_URI
-    // [PATCH-11] 长按整机视频文件夹：排除并同步刷新列表
-    val onExcludeFolder: (MediaEntry) -> Unit = { entry ->
-        val excludedName = vm.excludeDeviceVideoFolder(entry)
-        if (excludedName != null) {
-            Toast.makeText(
-                context,
-                "已排除「$excludedName」，可在设置 → 已排除的文件夹目录中还原",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
+    // [PATCH-11/13] 长按整机视频文件夹：先弹确认框，点「是」后才排除，避免误操作
+    val onRequestExcludeFolder: (MediaEntry) -> Unit = { entry ->
+        pendingExcludeFolder = entry
     }
 
     LaunchedEffect(Unit) {
@@ -359,7 +353,7 @@ fun LibraryScreen(
                                 entry = entry,
                                 onClick = { onEntryClick(entry) },
                                 onLongClick = if (atDeviceVideoRoot && entry.isDeviceVideoFolder()) {
-                                    { onExcludeFolder(entry) }
+                                    { onRequestExcludeFolder(entry) }
                                 } else {
                                     null
                                 },
@@ -387,7 +381,7 @@ fun LibraryScreen(
                                 }
                             },
                             onLongClick = if (atDeviceVideoRoot && entry.isDeviceVideoFolder()) {
-                                { onExcludeFolder(entry) }
+                                { onRequestExcludeFolder(entry) }
                             } else {
                                 null
                             },
@@ -411,6 +405,42 @@ fun LibraryScreen(
                         subtitles = emptyList(),
                     ),
                 )
+            },
+        )
+    }
+
+    // [PATCH-13] 长按排除前先确认：仅点击「是」才隐藏文件夹
+    pendingExcludeFolder?.let { entry ->
+        val folderName = entry.name
+            .replace(Regex("""\s*\(\d+\)$"""), "")
+            .trim()
+            .ifBlank { entry.name }
+        AlertDialog(
+            onDismissRequest = { pendingExcludeFolder = null },
+            title = { Text("不在媒体库中显示此文件夹？") },
+            text = {
+                Text(
+                    "是否不在媒体库中显示「$folderName」？\n\n" +
+                        "点击「是」后将隐藏该文件夹，之后可在 设置 → 已排除的文件夹目录 中还原。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingExcludeFolder = null
+                        val excludedName = vm.excludeDeviceVideoFolder(entry)
+                        if (excludedName != null) {
+                            Toast.makeText(
+                                context,
+                                "已排除「$excludedName」，可在设置 → 已排除的文件夹目录中还原",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                ) { Text("是") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingExcludeFolder = null }) { Text("否") }
             },
         )
     }

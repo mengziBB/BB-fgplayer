@@ -223,6 +223,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         1 -> "自定义宏"
                         2 -> "播放器配置"
                         3 -> "平滑插帧"
+                        4 -> "已排除的文件夹目录"
                         else -> "设置"
                     },
                 )
@@ -357,53 +358,32 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            // [PATCH-11] 设置页显示已排除的整机视频文件夹目录，并支持还原
-            item { SectionHeader("已排除的文件夹目录") }
-            if (state.excludedVideoFolders.isEmpty()) {
-                item {
-                    SettingCard {
-                        Text(
-                            "暂无已排除的文件夹。在媒体库长按「整机视频」中的文件夹即可将其排除。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                items(state.excludedVideoFolders, key = { "excluded:${it.id}" }) { folder ->
-                    SettingCard {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Folder, contentDescription = null)
-                            Spacer(Modifier.padding(6.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    folder.name,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "整机视频文件夹 · 已从媒体库隐藏",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    vm.restoreExcludedVideoFolder(folder.id)
-                                    Toast.makeText(
-                                        context,
-                                        "已还原「${folder.name}」，返回媒体库即可重新显示",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+            // [PATCH-11/13] 设置页只保留一个入口，点击进入子页面查看/还原已排除目录，避免设置页过长
+            item {
+                SettingCard {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { page = 4 },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Folder, contentDescription = null)
+                        Spacer(Modifier.padding(6.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("已排除的文件夹目录", fontWeight = FontWeight.Medium)
+                            Text(
+                                if (state.excludedVideoFolders.isEmpty()) {
+                                    "暂无已排除的文件夹"
+                                } else {
+                                    "已排除 ${state.excludedVideoFolders.size} 个文件夹 · 点击查看或还原"
                                 },
-                            ) {
-                                Icon(Icons.Filled.Restore, contentDescription = null)
-                                Text("还原")
-                            }
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
                     }
                 }
             }
@@ -880,6 +860,70 @@ fun SettingsScreen(onBack: () -> Unit) {
                     cfg = state.frameGen,
                     onChange = { vm.applyFrameGen(it) },
                 )
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+
+        // [PATCH-13] 已排除的文件夹目录子页面：完整列表仅在这里展示，支持逐个还原
+        if (page == 4) LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+        ) {
+            if (state.excludedVideoFolders.isEmpty()) {
+                item {
+                    SettingCard {
+                        Text(
+                            "暂无已排除的文件夹。\n在媒体库长按「整机视频」中的文件夹，选择「是」后即可在此查看并还原。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        "以下文件夹已从媒体库的「整机视频」中隐藏。点击「还原」后，返回媒体库即可重新显示。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
+                items(state.excludedVideoFolders, key = { it.id }) { folder ->
+                    SettingCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Folder, contentDescription = null)
+                            Spacer(Modifier.padding(6.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    folder.name,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "整机视频文件夹 · 已从媒体库隐藏",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    vm.restoreExcludedVideoFolder(folder.id)
+                                    Toast.makeText(
+                                        context,
+                                        "已还原「${folder.name}」，返回媒体库即可重新显示",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null)
+                                Text("还原")
+                            }
+                        }
+                    }
+                }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
