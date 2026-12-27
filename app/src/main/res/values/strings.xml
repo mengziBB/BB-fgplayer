@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">FXFG MPV</string>
+    <!-- [PATCH-10] 软件更名为 BBplayer -->
+    <string name="app_name">BBplayer</string>
 </resources>

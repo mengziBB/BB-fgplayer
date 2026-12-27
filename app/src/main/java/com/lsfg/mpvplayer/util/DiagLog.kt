@@ -240,7 +240,7 @@ object DiagLog {
             "${info.versionName} (${info.longVersionCode})"
         }.getOrDefault("unknown")
         return buildString {
-            append("=== FXFG MPV Player 诊断日志 ===\n")
+            append("=== BBplayer 诊断日志 ===\n")
             append("time=").append(timestamp()).append('\n')
             append("app=").append(pkg).append('\n')
             append("device=").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')

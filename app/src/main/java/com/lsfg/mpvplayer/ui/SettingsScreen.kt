@@ -680,7 +680,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("关于") }
             item {
                 SettingCard {
-                    Text("FXFG MPV Player 1.0.3", fontWeight = FontWeight.Medium)
+                    // [PATCH-10] 软件更名为 BBplayer
+                    Text("BBplayer 1.0.4", fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "基于 libmpv 的 Material 3 播放器，支持 WebDAV、外挂字幕、Anime4K 宏与 Frayxel (FXFG) 插帧管线。",

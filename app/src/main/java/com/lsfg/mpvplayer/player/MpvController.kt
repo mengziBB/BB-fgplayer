@@ -1408,7 +1408,7 @@ object MpvController {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(
                             MediaStore.Images.Media.RELATIVE_PATH,
-                            "Pictures/FXFG MPV",
+                            "Pictures/BBplayer",
                         )
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
