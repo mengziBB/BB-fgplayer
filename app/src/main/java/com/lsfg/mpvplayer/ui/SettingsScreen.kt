@@ -357,6 +357,57 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            // [PATCH-11] 设置页显示已排除的整机视频文件夹目录，并支持还原
+            item { SectionHeader("已排除的文件夹目录") }
+            if (state.excludedVideoFolders.isEmpty()) {
+                item {
+                    SettingCard {
+                        Text(
+                            "暂无已排除的文件夹。在媒体库长按「整机视频」中的文件夹即可将其排除。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                items(state.excludedVideoFolders, key = { "excluded:${it.id}" }) { folder ->
+                    SettingCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Folder, contentDescription = null)
+                            Spacer(Modifier.padding(6.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    folder.name,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "整机视频文件夹 · 已从媒体库隐藏",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    vm.restoreExcludedVideoFolder(folder.id)
+                                    Toast.makeText(
+                                        context,
+                                        "已还原「${folder.name}」，返回媒体库即可重新显示",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null)
+                                Text("还原")
+                            }
+                        }
+                    }
+                }
+            }
+
             item { SectionHeader("平滑插帧") }
             item {
                 SettingCard {

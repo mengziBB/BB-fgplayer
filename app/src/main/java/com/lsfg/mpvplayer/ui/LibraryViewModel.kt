@@ -271,6 +271,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     dc.sortAsc,
                     dc.sortMode,
                     it.isLocal,
+                    deviceVideoRoot = it.isLocal && dc.url == LocalRepository.DEVICE_VIDEOS_URI,
                 ),
                 query = dc.query,
                 sortAsc = dc.sortAsc,
@@ -289,11 +290,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         asc: Boolean,
         sortMode: String,
         mediaOnly: Boolean,
+        deviceVideoRoot: Boolean = false,
     ): List<MediaEntry> {
+        // [PATCH-11] 整机视频根目录中隐藏已排除的文件夹
+        val excludedIds = if (deviceVideoRoot) settings.excludedVideoFolderIds() else emptySet()
         val filtered = list.filter { entry ->
             val matchQuery = query.isBlank() || entry.name.contains(query, ignoreCase = true)
             val matchType = !mediaOnly || entry.isDirectory || isMediaFile(entry.name)
-            matchQuery && matchType
+            val matchExcluded = !deviceVideoRoot || !isExcludedDeviceFolder(entry, excludedIds)
+            matchQuery && matchType && matchExcluded
         }
         if (sortMode == "name") return sortedEntries(filtered, asc)
         val cmp: Comparator<MediaEntry> = when (sortMode) {
@@ -342,13 +347,75 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    // [PATCH-11] 长按整机视频文件夹：排除该文件夹并从媒体库根目录隐藏
+    fun excludeDeviceVideoFolder(entry: MediaEntry): String? {
+        if (!entry.isDirectory) return null
+        val s = _state.value
+        if (!s.isLocal || s.currentUrl != LocalRepository.DEVICE_VIDEOS_URI) return null
+        if (!entry.url.startsWith(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)) return null
+        val bucketId = entry.url.removePrefix(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)
+        if (bucketId.isBlank()) return null
+        val folderName = entry.name
+            .replace(DEVICE_FOLDER_COUNT_SUFFIX, "")
+            .trim()
+            .ifBlank { bucketId }
+        settings.excludeVideoFolder(bucketId, folderName)
+        _state.update {
+            it.copy(
+                entries = applyView(
+                    it.rawEntries,
+                    it.query,
+                    it.sortAsc,
+                    it.sortMode,
+                    it.isLocal,
+                    deviceVideoRoot = true,
+                ),
+            )
+        }
+        return folderName
+    }
+
+    // [PATCH-11] 设置页还原排除目录后，回到媒体库时同步刷新当前列表
+    fun syncExcludedFolders() {
+        val s = _state.value
+        if (s.rawEntries.isEmpty() && s.entries.isEmpty()) return
+        val refreshed = applyView(
+            s.rawEntries,
+            s.query,
+            s.sortAsc,
+            s.sortMode,
+            s.isLocal,
+            deviceVideoRoot = s.isLocal && s.currentUrl == LocalRepository.DEVICE_VIDEOS_URI,
+        )
+        if (refreshed != s.entries) {
+            _state.update { it.copy(entries = refreshed) }
+        }
+    }
+
+    private fun isExcludedDeviceFolder(entry: MediaEntry, excludedIds: Set<String>): Boolean {
+        if (!entry.isDirectory) return false
+        if (!entry.url.startsWith(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)) return false
+        val id = entry.url.removePrefix(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)
+        return id in excludedIds
+    }
+
+    private fun deviceVideoRootActive(s: LibraryUiState): Boolean =
+        s.isLocal && s.currentUrl == LocalRepository.DEVICE_VIDEOS_URI
+
     fun setQuery(q: String) {
         val s = _state.value
         dirCache[s.currentUrl]?.query = q
         _state.update {
             it.copy(
                 query = q,
-                entries = applyView(it.rawEntries, q, it.sortAsc, it.sortMode, it.isLocal),
+                entries = applyView(
+                    it.rawEntries,
+                    q,
+                    it.sortAsc,
+                    it.sortMode,
+                    it.isLocal,
+                    deviceVideoRoot = deviceVideoRootActive(it),
+                ),
             )
         }
     }
@@ -360,7 +427,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 sortAsc = asc,
-                entries = applyView(it.rawEntries, it.query, asc, it.sortMode, it.isLocal),
+                entries = applyView(
+                    it.rawEntries,
+                    it.query,
+                    asc,
+                    it.sortMode,
+                    it.isLocal,
+                    deviceVideoRoot = deviceVideoRootActive(it),
+                ),
             )
         }
     }
@@ -371,9 +445,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 sortMode = mode,
-                entries = applyView(it.rawEntries, it.query, it.sortAsc, mode, it.isLocal),
+                entries = applyView(
+                    it.rawEntries,
+                    it.query,
+                    it.sortAsc,
+                    mode,
+                    it.isLocal,
+                    deviceVideoRoot = deviceVideoRootActive(it),
+                ),
             )
         }
+    }
+
+    private companion object {
+        val DEVICE_FOLDER_COUNT_SUFFIX = Regex("""\s*\(\d+\)$""")
     }
 
     fun onScroll(index: Int) {

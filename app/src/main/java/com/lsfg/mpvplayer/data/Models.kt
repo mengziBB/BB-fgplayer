@@ -28,6 +28,12 @@ data class LocalRoot(
     val treeUri: String = "",
 )
 
+// [PATCH-11] 媒体库整机视频中已排除的文件夹目录
+data class ExcludedVideoFolder(
+    val id: String,
+    val name: String,
+)
+
 data class MediaEntry(
     val name: String,
     val url: String,

@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.lsfg.mpvplayer.LsfgApp
 import com.lsfg.mpvplayer.data.Crypto
 import com.lsfg.mpvplayer.data.CustomMacro
+import com.lsfg.mpvplayer.data.ExcludedVideoFolder
 import com.lsfg.mpvplayer.data.FrameGenConfig
 import com.lsfg.mpvplayer.data.LocalRoot
 import com.lsfg.mpvplayer.data.SettingsStore
@@ -28,6 +29,7 @@ import org.json.JSONObject
 data class SettingsUiState(
     val connections: List<WebDavConnection> = emptyList(),
     val localRoots: List<LocalRoot> = emptyList(),
+    val excludedVideoFolders: List<ExcludedVideoFolder> = emptyList(),
     val macros: List<CustomMacro> = emptyList(),
     val frameGen: FrameGenConfig = FrameGenConfig(),
     val fpsOverlayEnabled: Boolean = true,
@@ -53,6 +55,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         return SettingsUiState(
             connections = s.connections(),
             localRoots = s.localRoots(),
+            excludedVideoFolders = s.excludedVideoFolders(),
             macros = s.macros(),
             frameGen = s.frameGen(),
             fpsOverlayEnabled = s.fpsOverlayEnabled(),
@@ -153,6 +156,12 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteLocalRoot(id: String) {
         settings.deleteLocalRoot(id)
         _state.update { it.copy(localRoots = settings.localRoots()) }
+    }
+
+    // [PATCH-11] 还原已排除的整机视频文件夹目录
+    fun restoreExcludedVideoFolder(id: String) {
+        settings.restoreVideoFolder(id)
+        _state.update { it.copy(excludedVideoFolders = settings.excludedVideoFolders()) }
     }
 
     fun readMpvConf(): String = MpvConfManager.read(getApplication())

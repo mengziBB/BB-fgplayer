@@ -112,6 +112,50 @@ class SettingsStore(context: Context) {
         if (lastSourceKey() == "l:$id") setLastSourceKey(null)
     }
 
+    // ---------------- Excluded device-video folders (PATCH-11) ----------------
+    fun excludedVideoFolders(): List<ExcludedVideoFolder> {
+        val raw = prefs.getString(KEY_EXCLUDED_VIDEO_FOLDERS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").trim()
+                if (id.isEmpty()) return@mapNotNull null
+                ExcludedVideoFolder(
+                    id = id,
+                    name = o.optString("name").trim().ifBlank { id },
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveExcludedVideoFolders(list: List<ExcludedVideoFolder>) {
+        val arr = JSONArray()
+        list.forEach { f ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", f.id)
+                    put("name", f.name)
+                },
+            )
+        }
+        prefs.edit().putString(KEY_EXCLUDED_VIDEO_FOLDERS, arr.toString()).apply()
+    }
+
+    fun excludeVideoFolder(id: String, name: String) {
+        val cleanId = id.trim()
+        if (cleanId.isEmpty()) return
+        val list = excludedVideoFolders().filterNot { it.id == cleanId }.toMutableList()
+        list.add(ExcludedVideoFolder(id = cleanId, name = name.trim().ifBlank { cleanId }))
+        saveExcludedVideoFolders(list)
+    }
+
+    fun restoreVideoFolder(id: String) {
+        saveExcludedVideoFolders(excludedVideoFolders().filterNot { it.id == id })
+    }
+
+    fun excludedVideoFolderIds(): Set<String> = excludedVideoFolders().map { it.id }.toSet()
+
     // ---------------- Custom macros ----------------
     fun macros(): List<CustomMacro> {
         val raw = prefs.getString(KEY_MACROS, null)
@@ -426,6 +470,7 @@ class SettingsStore(context: Context) {
         private const val KEY_CONNECTIONS = "connections"
         private const val KEY_LAST_CONN = "last_conn"
         private const val KEY_LOCAL_ROOTS = "local_roots"
+        private const val KEY_EXCLUDED_VIDEO_FOLDERS = "excluded_video_folders"
         private const val KEY_LAST_SOURCE = "last_source"
         private const val KEY_MACROS = "macros"
         private const val KEY_MACROS_PRESET_VERSION = "macros_preset_version"

@@ -3,10 +3,13 @@ package com.lsfg.mpvplayer.ui
 import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,6 +113,18 @@ fun LibraryScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     val store = remember { (context.applicationContext as LsfgApp).settings }
     var history by remember { mutableStateOf(store.history()) }
+    val atDeviceVideoRoot = state.isLocal && state.currentUrl == LocalRepository.DEVICE_VIDEOS_URI
+    // [PATCH-11] 长按整机视频文件夹：排除并同步刷新列表
+    val onExcludeFolder: (MediaEntry) -> Unit = { entry ->
+        val excludedName = vm.excludeDeviceVideoFolder(entry)
+        if (excludedName != null) {
+            Toast.makeText(
+                context,
+                "已排除「$excludedName」，可在设置 → 已排除的文件夹目录中还原",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     LaunchedEffect(Unit) {
         val keys = store.connections().map { "w:${it.id}" } +
@@ -117,6 +132,7 @@ fun LibraryScreen(
         if (keys != state.sources.map { it.key }) {
             vm.loadSources()
         }
+        vm.syncExcludedFolders()
     }
     LaunchedEffect(state.currentUrl) {
         history = store.history()
@@ -339,27 +355,43 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         gridItems(state.entries, key = { it.url }) { entry ->
-                            MediaGridCard(entry) { onEntryClick(entry) }
+                            MediaGridCard(
+                                entry = entry,
+                                onClick = { onEntryClick(entry) },
+                                onLongClick = if (atDeviceVideoRoot && entry.isDeviceVideoFolder()) {
+                                    { onExcludeFolder(entry) }
+                                } else {
+                                    null
+                                },
+                            )
                         }
                     }
                 }
                 else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     items(state.entries, key = { it.url }) { entry ->
-                        MediaRow(entry) {
-                            if (entry.isDirectory) {
-                                vm.openDirectory(entry)
-                            } else if (isPlayableMedia(entry.name)) {
-                                onPlay(
-                                    PlayerRequest(
-                                        title = entry.name,
-                                        url = entry.url,
-                                        headers = vm.headersForCurrent(),
-                                        subtitles = findSubtitlesFor(entry, state.rawEntries),
-                                        sourceKey = state.selectedKey ?: "",
-                                    ),
-                                )
-                            }
-                        }
+                        MediaRow(
+                            entry = entry,
+                            onClick = {
+                                if (entry.isDirectory) {
+                                    vm.openDirectory(entry)
+                                } else if (isPlayableMedia(entry.name)) {
+                                    onPlay(
+                                        PlayerRequest(
+                                            title = entry.name,
+                                            url = entry.url,
+                                            headers = vm.headersForCurrent(),
+                                            subtitles = findSubtitlesFor(entry, state.rawEntries),
+                                            sourceKey = state.selectedKey ?: "",
+                                        ),
+                                    )
+                                }
+                            },
+                            onLongClick = if (atDeviceVideoRoot && entry.isDeviceVideoFolder()) {
+                                { onExcludeFolder(entry) }
+                            } else {
+                                null
+                            },
+                        )
                     }
                 }
             }
@@ -520,12 +552,21 @@ private fun VideoThumbnailBox(
     }
 }
 
+// [PATCH-11] 仅整机视频根目录下的文件夹支持长按排除
+private fun MediaEntry.isDeviceVideoFolder(): Boolean =
+    isDirectory && url.startsWith(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaGridCard(entry: MediaEntry, onClick: () -> Unit) {
+private fun MediaGridCard(
+    entry: MediaEntry,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         ),
@@ -578,8 +619,13 @@ private fun formatEntryDate(raw: String): String {
     }.getOrDefault("")
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaRow(entry: MediaEntry, onClick: () -> Unit) {
+private fun MediaRow(
+    entry: MediaEntry,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     ListItem(
         headlineContent = {
             Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -604,7 +650,7 @@ private fun MediaRow(entry: MediaEntry, onClick: () -> Unit) {
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     )
     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
 }
