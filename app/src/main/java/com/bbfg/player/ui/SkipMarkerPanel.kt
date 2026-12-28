@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -234,15 +233,15 @@ internal fun SkipMarkerSheet(
         Spacer(Modifier.height(8.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
+            PanelFilterChip(
                 selected = mode == SkipMarkerMode.INTRO,
                 onClick = { mode = SkipMarkerMode.INTRO },
-                label = { Text("设置片头", color = Color.White) },
+                text = "设置片头",
             )
-            FilterChip(
+            PanelFilterChip(
                 selected = mode == SkipMarkerMode.OUTRO,
                 onClick = { mode = SkipMarkerMode.OUTRO },
-                label = { Text("设置片尾", color = Color.White) },
+                text = "设置片尾",
             )
         }
         Spacer(Modifier.height(6.dp))

@@ -45,3 +45,16 @@
   - 备注：`MpvController` 在 `FILE_LOADED` 将 `PlayerState.ready=true`、`load()` 重置为 false；`PlayerScreen` 以 `remember(activeRequest.url, state.ready)` 维护 `introSkipHandled/outroSkipHandled`。片头：仅当 `skipIntroEnabled && skipIntroSec>0 && duration>skipIntroSec+10 && position<skipIntroSec` 时 `seekTo(skipIntroSec)` 并提示「已跳过片头 mm:ss」。片尾：仅当 `skipOutroEnabled && skipOutroSec>0 && duration>skipOutroSec+10 && position>=duration-skipOutroSec-0.15` 时触发一次；若「定时关闭=播完本集」则标记后让本集自然结束；否则通过 `nextEntryForMode()`（SINGLE_LOOP/SHUFFLE/SEQUENTIAL 且 autoNextEnabled/LIST_LOOP）切下一集并提示「已跳过片尾，播放下一集」，无下一集时 `seekTo(duration)`+暂停并提示「已跳过片尾」；EOF 自然连播复用同一 `nextEntryForMode()`。
 - [x] C 全量编译验证
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，77,388,431 字节（73.80 MB），SHA-256 `B0494CAD4E0276DB0C675F6A7CFC9A237DA64768FAE1127B3F032C74AEBE105B`；已复制到桌面并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+## 2026-12-28 画面拉伸修复 + 播放器 UI 优化 + More 面板重排
+
+- [x] P0 修复视频被拉伸与画面比例切换失效
+  - 备注：`PlayerScreen` 播放区外层改为纯黑 + `clipToBounds()` 容器，新增 `Modifier.aspectControlledFrame(mode, videoWidth, videoHeight, videoRotation)` 按 5 种比例计算 SurfaceView 几何：`fit` 按视频真实比例居中适配（黑底填充）；`fill` 按视频比例等比放大覆盖整屏并裁掉超出部分；`stretch` 铺满全屏；`16:9`/`4:3` 按固定比例居中适配；旋转 90/270 时交换宽高。`MpvController` 在 FXFG 抓帧 Surface 上强制 `keepaspect=yes`、`panscan=0`、`video-aspect-override=-1`；直通显示 Surface 按模式应用同等效果（`stretch` 用 `keepaspect=no`，`16:9`/`4:3` 用对应 override），`setAspectMode` 不再设置 `panscan=1.0`；移除表面尺寸的屏幕方向二次转置，避免竖屏视频在横屏内被错误拉伸；`captureSize()` 仍按视频原始宽高比抓帧（长边 ≤1920、偶数对齐）。
+- [x] P1 播放器 UI 布局优化 + 截图按钮外移
+  - 备注：新增居中 `PrimaryPlaybackRow`：播放/暂停 68dp 圆形按钮，上一集/下一集 52dp，间距 32dp，位于进度条下方独立成行；`SeekBarRow` 移除小号主控按钮，改为 `fillMaxWidth(0.92f)` + `widthIn(max=720.dp)` 居中；控制栏功能按钮改为 `FlowRow` 自动换行，所有文字按钮 `heightIn(min=48.dp)`、`CircleIconButton` 默认 48dp、图标按钮 48dp 触控区。`MoreSheet` 移除「截图到相册」按钮及 `onScreenshot` 参数，在进度条上方快捷栏新增相机图标 +「截图」按钮，直接调用原 `MpvController.screenshot` 并通过 `showHint` 显示成功/失败。
+- [x] P1 More 面板 Chip 高亮统一与内容重排
+  - 备注：新增 `ui/PanelChips.kt` 的 `PanelFilterChip`：选中态 `Color(0xFF00A896)` 填充 + 纯白粗体 + `Color(0xFF66FFF2)` 描边；未选中态 8% 白底 + `Color(0xFFD0D8D8)` 文字 + 22% 白描边；覆盖 MoreSheet（画面比例/音量/定时/输出倍率/着色器/光流）、SpeedSheet、SubtitleSheet 及 SkipMarkerPanel（同侧边面板体系）。MoreSheet 顺序调整为：画面比例 → 软件音量增益 → 定时关闭 → A-B 循环与逐帧 → Frayxel 插帧 → 导出日志 → 播放信息（分辨率/帧率/解码/FXFG 状态等只读信息整体置底）。
+- [x] P2 3840x1634 @ 25fps 抓帧与诊断优化
+  - 备注：P0 后 FXFG 抓帧不再使用 `panscan=1.0`，`captureSize()` 对 3840x1634 输出 `1920x816`；`[lsfg] start/active` 日志新增 `aspect`、`hwdec`、`hwdecCurrent`、`scale`、`deband`、`ditherDepth`，并保留 `video/rot/capture/mult/flow/perf/wide/timing/thermal` 字段；`[mpv-geom]` 增加 `video-aspect-override` 对照。`MpvConfManager` 默认 mpv.conf 注释补充画面比例策略及 panscan 说明；MoreSheet 与设置页插帧说明新增「高分辨率片源建议优先使用 2× + 全分辨率 + 标准着色器；高倍率可能因原生库算法限制出现残影」提示。
+- [x] 验证与构建（2026-12-28 画面拉伸修复 + UI 优化）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,135,479 字节（72.61 MB），SHA-256 `2B5506D0EF3264EC6480C8A586D178F11EBC5E0D860ADC8B9DFC8A322FC11C2C`；已复制到桌面 `BB-fgplayer_1.2.0_vc11_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

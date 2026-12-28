@@ -48,10 +48,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -64,6 +66,7 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
@@ -75,8 +78,6 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -99,10 +100,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -111,6 +114,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -811,7 +815,12 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize()) {
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // [2026-12-28 P0] 固定纯黑底 + clipToBounds；SurfaceView 尺寸按画面比例单独计算，
+    // 外层黑底填充留白，避免 FXFG 把视频抓帧直接拉伸铺满整屏。
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
         if (initOk) {
             AndroidView(
                 factory = { ctx ->
@@ -878,7 +887,15 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     surfaceView
                 },
                 modifier = Modifier
-                    .fillMaxSize()
+                    // 由 aspectMode 决定 SurfaceView 的显示尺寸与位置：
+                    // fit/16:9/4:3 等比居中适配；fill 等比放大超出屏幕并从父容器裁切；
+                    // stretch 铺满全屏。SurfaceView 尺寸变化会驱动 mpv/FXFG 重建输出。
+                    .aspectControlledFrame(
+                        mode = state.aspectMode,
+                        videoWidth = state.videoWidth,
+                        videoHeight = state.videoHeight,
+                        videoRotation = state.videoRotation,
+                    )
                     // SurfaceHolder.surfaceChanged can lag behind or be
                     // skipped when the Activity handles the rotation itself.
                     // Compose's layout size is authoritative, so sync it here
@@ -1178,6 +1195,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 onSubtitle = { MpvController.setSubtitle(it); poke() },
                 onAudio = { MpvController.setAudio(it); poke() },
                 onFgChange = updateFg,
+                onScreenshot = { MpvController.screenshot(context) { showHint(it) } },
                 onRotate = {
                     val next = nextOrientation90(context, manualOrientation)
                     manualOrientation = next
@@ -1446,9 +1464,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         settings.saveFrameGen(it)
                         MpvController.setFrameGenRuntime(it)
                     },
-                    onScreenshot = {
-                        MpvController.screenshot(context) { showHint(it) }
-                    },
                     onAspectMode = { MpvController.setAspectMode(it) },
                     onVolumeGain = { pct ->
                         MpvController.setVolumeGain(pct)
@@ -1635,6 +1650,67 @@ private fun historyPosition(position: Double, duration: Double, eof: Boolean): D
     return position.coerceAtLeast(0.0)
 }
 
+/**
+ * [2026-12-28 P0] 根据画面比例模式与视频真实宽高（旋转 90/270 时交换宽高）
+ * 计算 SurfaceView 的尺寸。SurfaceView 是独立 Surface 层，不能依赖 Compose 对
+ * 其内容做变换；因此把最终显示比例直接做进 Surface 几何本身：
+ * - fit / 16:9 / 4:3：等比缩放到屏幕内最大完整矩形，剩余区域露出外层纯黑底；
+ * - fill：按视频比例等比放大到覆盖整屏（大于屏幕的部分超出窗口被裁切）；
+ * - stretch：铺满全屏（由 mpv/FXFG 拉伸到该矩形）。
+ * FXFG 抓帧仍由 captureSize() 按视频原始宽高比决定，不受这里影响。
+ */
+private fun Modifier.aspectControlledFrame(
+    mode: String,
+    videoWidth: Int,
+    videoHeight: Int,
+    videoRotation: Int,
+): Modifier = layout { measurable, constraints ->
+    val screenW = constraints.maxWidth.coerceAtLeast(1)
+    val screenH = constraints.maxHeight.coerceAtLeast(1)
+    val rotated = ((videoRotation % 180) + 180) % 180 != 0
+    val vw = if (rotated) videoHeight else videoWidth
+    val vh = if (rotated) videoWidth else videoHeight
+    val videoAspect = if (vw > 0 && vh > 0) vw.toFloat() / vh.toFloat() else null
+    val screenAspect = screenW.toFloat() / screenH.toFloat()
+    val fixedAspect = when (mode) {
+        "16:9" -> 16f / 9f
+        "4:3" -> 4f / 3f
+        else -> null
+    }
+    val targetAspect = fixedAspect ?: videoAspect ?: screenAspect
+    val safeAspect = targetAspect.takeIf { it.isFinite() && it > 0f } ?: screenAspect
+    var w: Int
+    var h: Int
+    when (mode) {
+        "fill" -> {
+            if (screenAspect >= safeAspect) {
+                w = screenW
+                h = (screenW / safeAspect).roundToInt().coerceAtLeast(screenH)
+            } else {
+                h = screenH
+                w = (screenH * safeAspect).roundToInt().coerceAtLeast(screenW)
+            }
+        }
+        "stretch" -> {
+            w = screenW
+            h = screenH
+        }
+        else -> {
+            if (screenAspect >= safeAspect) {
+                h = screenH
+                w = (screenH * safeAspect).roundToInt().coerceIn(1, screenW)
+            } else {
+                w = screenW
+                h = (screenW / safeAspect).roundToInt().coerceIn(1, screenH)
+            }
+        }
+    }
+    w = w.coerceAtLeast(1)
+    h = h.coerceAtLeast(1)
+    val placeable = measurable.measure(Constraints.fixed(w, h))
+    layout(w, h) { placeable.place(0, 0) }
+}
+
 private fun SurfaceView.geometryWidth(holder: SurfaceHolder): Int =
     width.takeIf { it > 0 } ?: holder.surfaceFrame.width()
 
@@ -1763,6 +1839,7 @@ private fun PlayerControls(
     onSubtitle: (String) -> Unit,
     onAudio: (String) -> Unit,
     onFgChange: (FrameGenConfig) -> Unit,
+    onScreenshot: () -> Unit,
     onRotate: () -> Unit,
     hasPrevious: Boolean,
     hasNext: Boolean,
@@ -1867,87 +1944,90 @@ private fun PlayerControls(
             Spacer(Modifier.weight(1f))
 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                // [PATCH-03] 移除原宏按钮行，替换为 FXFG 快捷调试选项（开关/倍率/着色器变体/光流分辨率）
-                val chipColors = FilterChipDefaults.filterChipColors(
-                    containerColor = Color.White.copy(alpha = 0.14f),
-                    labelColor = Color.White,
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                )
+                // [PATCH-03] FXFG 快捷调试选项（开关/倍率/着色器变体/光流分辨率）
                 FlowRow(
                     Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    FilterChip(
+                    PanelFilterChip(
                         selected = fg.enabled,
                         onClick = { onFgChange(fg.copy(enabled = !fg.enabled)) },
-                        label = { Text(if (fg.enabled) "插帧: 开" else "插帧: 关") },
-                        colors = chipColors,
+                        text = if (fg.enabled) "插帧: 开" else "插帧: 关",
                     )
-                    FilterChip(
+                    PanelFilterChip(
                         selected = fg.fillDisplay,
                         onClick = { onFgChange(fg.copy(fillDisplay = true)) },
-                        label = { Text("自动") },
-                        colors = chipColors,
+                        text = "自动",
                     )
                     (2..6).forEach { m ->
-                        FilterChip(
+                        PanelFilterChip(
                             selected = !fg.fillDisplay && fg.multiplier == m,
                             onClick = { onFgChange(fg.copy(fillDisplay = false, multiplier = m)) },
-                            label = { Text("${m}×") },
-                            colors = chipColors,
+                            text = "${m}×",
                         )
                     }
-                    FilterChip(
+                    PanelFilterChip(
                         selected = !fg.performanceMode,
                         onClick = { onFgChange(fg.copy(performanceMode = false)) },
-                        label = { Text("着色器: 标准") },
-                        colors = chipColors,
+                        text = "着色器: 标准",
                     )
-                    FilterChip(
+                    PanelFilterChip(
                         selected = fg.performanceMode,
                         onClick = { onFgChange(fg.copy(performanceMode = true)) },
-                        label = { Text("着色器: 性能") },
-                        colors = chipColors,
+                        text = "着色器: 性能",
                     )
-                    FilterChip(
+                    PanelFilterChip(
                         selected = !fg.halfFlow,
                         onClick = { onFgChange(fg.copy(halfFlow = false)) },
-                        label = { Text("光流: 全分辨率") },
-                        colors = chipColors,
+                        text = "光流: 全分辨率",
                     )
-                    FilterChip(
+                    PanelFilterChip(
                         selected = fg.halfFlow,
                         onClick = { onFgChange(fg.copy(halfFlow = true)) },
-                        label = { Text("光流: 半分辨率") },
-                        colors = chipColors,
+                        text = "光流: 半分辨率",
                     )
                 }
-                Row(
+                // [2026-12-28 P1] 功能按钮统一 >=48dp 热区，窄屏自动换行；截图从 More 面板外移至此
+                FlowRow(
                     Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    TextButton(onClick = { onOpenSheet(PlayerSheet.Speed) }) {
-                        Icon(Icons.Filled.Speed, contentDescription = null, tint = Color.White)
+                    TextButton(
+                        onClick = { onOpenSheet(PlayerSheet.Speed) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Speed,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
                         Spacer(Modifier.size(4.dp))
                         Text("${"%.2g".format(state.speed)}×", color = Color.White)
                     }
                     // [T06] 播放模式循环切换按钮（单个循环 / 随机播放 / 顺序播放 / 列表循环）
-                    TextButton(onClick = onCyclePlaybackMode) {
+                    TextButton(
+                        onClick = onCyclePlaybackMode,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(
                             playbackModeIcon(playbackMode),
                             contentDescription = playbackMode.label,
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.size(4.dp))
                         Text(playbackMode.label, color = Color.White)
                     }
                     // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
-                    TextButton(onClick = onOpenSkipMarkers) {
+                    TextButton(
+                        onClick = onOpenSkipMarkers,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         val activeTint = if (skipMarkersActive) {
-                            MaterialTheme.colorScheme.primary
+                            Color(0xFF66FFF2)
                         } else {
                             Color.White
                         }
@@ -1955,7 +2035,7 @@ private fun PlayerControls(
                             Icons.Filled.SkipNext,
                             contentDescription = "跳过片头和片尾",
                             tint = activeTint,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.size(4.dp))
                         Text(
@@ -1964,7 +2044,20 @@ private fun PlayerControls(
                             fontWeight = if (skipMarkersActive) FontWeight.Bold else FontWeight.Normal,
                         )
                     }
-                    Spacer(Modifier.weight(1f))
+                    // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
+                    TextButton(
+                        onClick = onScreenshot,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.PhotoCamera,
+                            contentDescription = "截图",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text("截图", color = Color.White)
+                    }
                     // [T09] 章节入口：仅在当前视频有章节时显示
                     if (state.chapters.isNotEmpty()) {
                         IconButton(onClick = { onOpenSheet(PlayerSheet.Chapters) }) {
@@ -1972,24 +2065,41 @@ private fun PlayerControls(
                                 Icons.Filled.FormatListNumbered,
                                 contentDescription = "章节",
                                 tint = Color.White,
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                     }
                     // [T06] 播放队列入口
                     IconButton(onClick = { onOpenSheet(PlayerSheet.Playlist) }) {
-                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = Color.White)
+                        Icon(
+                            Icons.Filled.QueueMusic,
+                            contentDescription = "播放队列",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                     IconButton(onClick = { onOpenSheet(PlayerSheet.Subtitle) }) {
-                        Icon(Icons.Filled.Subtitles, contentDescription = "字幕", tint = Color.White)
+                        Icon(
+                            Icons.Filled.Subtitles,
+                            contentDescription = "字幕",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                     IconButton(onClick = { onOpenSheet(PlayerSheet.Audio) }) {
-                        Icon(Icons.Filled.Audiotrack, contentDescription = "音轨", tint = Color.White)
+                        Icon(
+                            Icons.Filled.Audiotrack,
+                            contentDescription = "音轨",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                     IconButton(onClick = onRotate) {
                         Icon(
                             Icons.Filled.ScreenRotation,
                             contentDescription = "旋转屏幕",
                             tint = Color.White,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                     // [T07] 防误触锁屏
@@ -1998,17 +2108,20 @@ private fun PlayerControls(
                             Icons.Filled.Lock,
                             contentDescription = "锁屏",
                             tint = Color.White,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-                SeekBarRow(
-                    state = state,
+                // [2026-12-28 P1] 进度条缩短并居中，避免横跨整屏
+                SeekBarRow(state = state, onSeek = { onSeek(it) })
+                // [2026-12-28 P1] 主控行：居中大号播放/暂停 + 放大上一集/下一集
+                PrimaryPlaybackRow(
+                    paused = state.paused,
                     hasPrevious = hasPrevious,
                     hasNext = hasNext,
                     onPrevious = onPrevious,
                     onNext = onNext,
                     onTogglePause = onTogglePause,
-                    onSeek = { onSeek(it) },
                 )
             }
         }
@@ -2017,7 +2130,7 @@ private fun PlayerControls(
 
 @Composable
 private fun CircleIconButton(
-    size: Dp = 46.dp,
+    size: Dp = 48.dp,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -2033,14 +2146,81 @@ private fun CircleIconButton(
     }
 }
 
+/**
+ * [2026-12-28 P1] 独立居中的大号主控行：播放/暂停 68dp 圆形按钮，
+ * 上一集/下一集 52dp，间距 32dp，不再和倍速/播放模式/锁屏等小按钮挤在一排。
+ */
 @Composable
-private fun SeekBarRow(
-    state: PlayerState,
+private fun PrimaryPlaybackRow(
+    paused: Boolean,
     hasPrevious: Boolean,
     hasNext: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onTogglePause: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.38f))
+                .clickable(enabled = hasPrevious, onClick = onPrevious),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.SkipPrevious,
+                contentDescription = "上一集",
+                tint = Color.White.copy(alpha = if (hasPrevious) 0.95f else 0.3f),
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        Spacer(Modifier.size(32.dp))
+        Box(
+            Modifier
+                .size(68.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable(onClick = onTogglePause),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                contentDescription = if (paused) "播放" else "暂停",
+                tint = Color.White,
+                modifier = Modifier.size(40.dp),
+            )
+        }
+        Spacer(Modifier.size(32.dp))
+        Box(
+            Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.38f))
+                .clickable(enabled = hasNext, onClick = onNext),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.SkipNext,
+                contentDescription = "下一集",
+                tint = Color.White.copy(alpha = if (hasNext) 0.95f else 0.3f),
+                modifier = Modifier.size(30.dp),
+            )
+        }
+    }
+}
+
+/**
+ * [2026-12-28 P1] 缩短的进度条行：左右留白 + 最大宽度 720dp 居中，
+ * 时间标签与进度条一起居中，整体更紧凑。
+ */
+@Composable
+private fun SeekBarRow(
+    state: PlayerState,
     onSeek: (Double) -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
@@ -2052,117 +2232,84 @@ private fun SeekBarRow(
         else -> 0f
     }
     val current = if (dragging) dragFraction.toDouble() * duration else state.position
-    Row(
-        Modifier.fillMaxWidth().height(36.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
             Modifier
-                .size(30.dp)
-                .clickable(enabled = hasPrevious, onClick = onPrevious),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 720.dp)
+                .height(44.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.Filled.SkipPrevious,
-                contentDescription = "上一集",
-                tint = Color.White.copy(alpha = if (hasPrevious) 0.95f else 0.3f),
-                modifier = Modifier.size(20.dp),
+            Text(
+                formatTime(current),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
             )
-        }
-        Box(
-            Modifier
-                .size(32.dp)
-                .clickable(onClick = onTogglePause),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                if (state.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                contentDescription = if (state.paused) "播放" else "暂停",
-                tint = Color.White,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-        Box(
-            Modifier
-                .size(30.dp)
-                .clickable(enabled = hasNext, onClick = onNext),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Filled.SkipNext,
-                contentDescription = "下一集",
-                tint = Color.White.copy(alpha = if (hasNext) 0.95f else 0.3f),
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Spacer(Modifier.size(4.dp))
-        Text(
-            formatTime(current),
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-        )
-        BoxWithConstraints(
-            Modifier
-                .weight(1f)
-                .height(30.dp)
-                .padding(horizontal = 10.dp)
-                .pointerInput(duration) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            dragging = true
-                            dragFraction = (offset.x / size.width.toFloat())
+            Spacer(Modifier.size(10.dp))
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .padding(horizontal = 4.dp)
+                    .pointerInput(duration) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                dragFraction = (offset.x / size.width.toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                onSeek(dragFraction.toDouble() * duration)
+                            },
+                            onDragCancel = { dragging = false },
+                        ) { change, _ ->
+                            change.consume()
+                            dragFraction = (change.position.x / size.width.toFloat())
                                 .coerceIn(0f, 1f)
-                        },
-                        onDragEnd = {
-                            dragging = false
-                            onSeek(dragFraction.toDouble() * duration)
-                        },
-                        onDragCancel = { dragging = false },
-                    ) { change, _ ->
-                        change.consume()
-                        dragFraction = (change.position.x / size.width.toFloat())
-                            .coerceIn(0f, 1f)
+                        }
                     }
-                }
-                .pointerInput(duration) {
-                    detectTapGestures { offset ->
-                        val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        onSeek(f.toDouble() * duration)
-                    }
-                },
-        ) {
-            val thumbSize = 14.dp
-            val trackWidth = maxWidth
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.28f)),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth(fraction)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = (trackWidth - thumbSize) * fraction)
-                    .size(thumbSize)
-                    .clip(CircleShape)
-                    .background(Color.White),
+                    .pointerInput(duration) {
+                        detectTapGestures { offset ->
+                            val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            onSeek(f.toDouble() * duration)
+                        }
+                    },
+            ) {
+                val thumbSize = 14.dp
+                val trackWidth = maxWidth
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.28f)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(fraction)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (trackWidth - thumbSize) * fraction)
+                        .size(thumbSize)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
+            Spacer(Modifier.size(10.dp))
+            Text(
+                formatTime(duration),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
             )
         }
-        Text(
-            formatTime(duration),
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-        )
     }
 }
 
@@ -2221,10 +2368,10 @@ private fun SpeedSheet(current: Double, onPick: (Double) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             speeds.forEach { s ->
-                FilterChip(
+                PanelFilterChip(
                     selected = kotlin.math.abs(current - s) < 0.01,
                     onClick = { onPick(s) },
-                    label = { Text("${"%.2g".format(s)}×", color = Color.White) },
+                    text = "${"%.2g".format(s)}×",
                 )
             }
         }
@@ -2304,10 +2451,10 @@ private fun SubtitleSheet(
                 "gbk" to "GBK",
                 "big5" to "Big5",
             ).forEach { (code, label) ->
-                FilterChip(
+                PanelFilterChip(
                     selected = state.subCodepage.equals(code, ignoreCase = true),
                     onClick = { onCodepagePick(code) },
-                    label = { Text(label, color = Color.White) },
+                    text = label,
                 )
             }
         }
@@ -2426,7 +2573,6 @@ private fun MoreSheet(
     sleepRemainingSec: Int,
     onFpsOverlayToggle: (Boolean) -> Unit,
     onFgChange: (FrameGenConfig) -> Unit,
-    onScreenshot: () -> Unit,
     onAspectMode: (String) -> Unit,
     onVolumeGain: (Int) -> Unit,
     onSleepTimer: (String) -> Unit,
@@ -2437,10 +2583,261 @@ private fun MoreSheet(
     onFrameNext: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("播放信息", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
-            TextButton(onClick = onScreenshot) { Text("截图到相册", color = Color.White) }
+        // [2026-12-28 P1] 常用交互设置优先展示，只读的「播放信息」整体移至面板底部。
+        // [T07] 画面比例切换
+        Text("画面比例", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                "fit" to "适应",
+                "fill" to "填充",
+                "stretch" to "拉伸",
+                "16:9" to "16:9",
+                "4:3" to "4:3",
+            ).forEach { (mode, label) ->
+                PanelFilterChip(
+                    selected = state.aspectMode == mode,
+                    onClick = { onAspectMode(mode) },
+                    text = label,
+                )
+            }
         }
+
+        // [T09] 软件音量增益 100~200%
+        Spacer(Modifier.height(16.dp))
+        Text("软件音量增益", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(100, 125, 150, 175, 200).forEach { pct ->
+                PanelFilterChip(
+                    selected = kotlin.math.abs(state.volume - pct) < 0.5,
+                    onClick = { onVolumeGain(pct) },
+                    text = "$pct%",
+                )
+            }
+        }
+
+        // [T09] 定时关闭
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "定时关闭",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            if (sleepRemainingSec > 0) {
+                Text(
+                    "剩余 ${sleepRemainingSec / 60}:${(sleepRemainingSec % 60).toString().padStart(2, '0')}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF9CF1F0),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                "off" to "关闭",
+                "15" to "15 分钟",
+                "30" to "30 分钟",
+                "60" to "60 分钟",
+                "eof" to "播完本集",
+            ).forEach { (mode, label) ->
+                PanelFilterChip(
+                    selected = sleepTimerMode == mode,
+                    onClick = { onSleepTimer(mode) },
+                    text = label,
+                )
+            }
+        }
+
+        // [T09] A-B 循环与逐帧
+        Spacer(Modifier.height(16.dp))
+        Text("A-B 循环与逐帧", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "A: ${state.abLoopA?.let { formatTime(it) } ?: "未设置"}  B: ${state.abLoopB?.let { formatTime(it) } ?: "未设置"}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFD0D8D8),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            TextButton(onClick = onSetAbA) { Text("设 A", color = Color.White) }
+            TextButton(onClick = onSetAbB) { Text("设 B", color = Color.White) }
+            TextButton(onClick = onClearAb) { Text("清除 AB", color = Color.White) }
+            TextButton(onClick = onFramePrev) { Text("上一帧", color = Color.White) }
+            TextButton(onClick = onFrameNext) { Text("下一帧", color = Color.White) }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text("Frayxel 插帧", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("启用", modifier = Modifier.weight(1f), color = Color.White)
+            Switch(
+                checked = fg.enabled,
+                onCheckedChange = { onFgChange(fg.copy(enabled = it)) },
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("实时帧率胶囊", modifier = Modifier.weight(1f), color = Color.White)
+            Switch(
+                checked = fpsOverlayEnabled,
+                onCheckedChange = onFpsOverlayToggle,
+            )
+        }
+        if (fg.enabled) {
+            Spacer(Modifier.height(8.dp))
+            Text("输出倍率", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PanelFilterChip(
+                    selected = fg.fillDisplay,
+                    onClick = { onFgChange(fg.copy(fillDisplay = true)) },
+                    text = "自动",
+                )
+                (2..6).forEach { m ->
+                    PanelFilterChip(
+                        selected = !fg.fillDisplay && fg.multiplier == m,
+                        onClick = {
+                            onFgChange(fg.copy(fillDisplay = false, multiplier = m))
+                        },
+                        text = "${m}×",
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("着色器变体", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PanelFilterChip(
+                    selected = !fg.performanceMode,
+                    onClick = { onFgChange(fg.copy(performanceMode = false)) },
+                    text = "标准",
+                )
+                PanelFilterChip(
+                    selected = fg.performanceMode,
+                    onClick = { onFgChange(fg.copy(performanceMode = true)) },
+                    text = "性能",
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("光流分辨率", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PanelFilterChip(
+                    selected = !fg.halfFlow,
+                    onClick = { onFgChange(fg.copy(halfFlow = false)) },
+                    text = "全分辨率",
+                )
+                PanelFilterChip(
+                    selected = fg.halfFlow,
+                    onClick = { onFgChange(fg.copy(halfFlow = true)) },
+                    text = "半分辨率",
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("宽域运动（FXRT_WIDE_MOTION）", modifier = Modifier.weight(1f), color = Color.White)
+                Switch(
+                    checked = fg.wideMotion,
+                    onCheckedChange = { onFgChange(fg.copy(wideMotion = it)) },
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("GPU 计时（FXRT_TIMING）", modifier = Modifier.weight(1f), color = Color.White)
+                Switch(
+                    checked = fg.gpuTiming,
+                    onCheckedChange = { onFgChange(fg.copy(gpuTiming = it)) },
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("直通对比（Bypass）", modifier = Modifier.weight(1f), color = Color.White)
+                Switch(
+                    checked = fg.bypass,
+                    onCheckedChange = { onFgChange(fg.copy(bypass = it)) },
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("温控降级（严重过热时）", modifier = Modifier.weight(1f), color = Color.White)
+                Switch(
+                    checked = fg.thermalThrottleEnabled,
+                    onCheckedChange = { onFgChange(fg.copy(thermalThrottleEnabled = it)) },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (state.lsfgActive) {
+                    "Frayxel 已运行：实际倍率 ${state.lsfgMultiplier}×，" +
+                        "${if (fg.halfFlow) "半" else "全"}分辨率光流，" +
+                        "${if (fg.performanceMode) "性能" else "标准"}着色器。"
+                } else if (fg.fillDisplay) {
+                    "自动补满：按源帧率和屏幕刷新率选择 2×~6×。"
+                } else {
+                    "固定按源帧率 ×${fg.multiplier} 生成，实际倍率不超过屏幕刷新率。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.78f),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "宽域运动开启长距离搜索；GPU 计时在播放信息中显示光流/融合耗时。" +
+                    "切换帧生成参数会重新初始化 FXFG。",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.78f),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "高分辨率片源建议优先使用 2× + 全分辨率 + 标准着色器；" +
+                    "高倍率可能因原生库算法限制出现残影。",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFFD180),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        val context = LocalContext.current
+        TextButton(
+            onClick = {
+                val report = com.bbfg.player.util.DiagLog.exportShareReport(context)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "FXFG Player 运行日志")
+                    putExtra(Intent.EXTRA_TEXT, report)
+                }
+                context.startActivity(
+                    Intent.createChooser(intent, "分享运行日志"),
+                )
+            },
+        ) {
+            Text("导出 / 分享运行日志", color = Color.White)
+        }
+
+        // [2026-12-28 P1] 只读「播放信息」整体移至面板最底部
+        Spacer(Modifier.height(18.dp))
+        Text("播放信息", style = MaterialTheme.typography.titleMedium, color = Color.White)
         Spacer(Modifier.height(8.dp))
         InfoLine("分辨率", if (state.videoWidth > 0) "${state.videoWidth}×${state.videoHeight}" else "—")
         InfoLine("源帧率", if (state.containerFps > 0) "%.2f fps".format(state.containerFps) else "—")
@@ -2497,251 +2894,6 @@ private fun MoreSheet(
             style = MaterialTheme.typography.labelSmall,
             color = Color.White.copy(alpha = 0.78f),
         )
-
-        // [T07] 画面比例切换
-        Spacer(Modifier.height(16.dp))
-        Text("画面比例", style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Spacer(Modifier.height(4.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf(
-                "fit" to "适应",
-                "fill" to "填充",
-                "stretch" to "拉伸",
-                "16:9" to "16:9",
-                "4:3" to "4:3",
-            ).forEach { (mode, label) ->
-                FilterChip(
-                    selected = state.aspectMode == mode,
-                    onClick = { onAspectMode(mode) },
-                    label = { Text(label, color = Color.White) },
-                )
-            }
-        }
-
-        // [T09] 软件音量增益 100~200%
-        Spacer(Modifier.height(16.dp))
-        Text("软件音量增益", style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Spacer(Modifier.height(4.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf(100, 125, 150, 175, 200).forEach { pct ->
-                FilterChip(
-                    selected = kotlin.math.abs(state.volume - pct) < 0.5,
-                    onClick = { onVolumeGain(pct) },
-                    label = { Text("$pct%", color = Color.White) },
-                )
-            }
-        }
-
-        // [T09] 定时关闭
-        Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "定时关闭",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                modifier = Modifier.weight(1f),
-            )
-            if (sleepRemainingSec > 0) {
-                Text(
-                    "剩余 ${sleepRemainingSec / 60}:${(sleepRemainingSec % 60).toString().padStart(2, '0')}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF9CF1F0),
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf(
-                "off" to "关闭",
-                "15" to "15 分钟",
-                "30" to "30 分钟",
-                "60" to "60 分钟",
-                "eof" to "播完本集",
-            ).forEach { (mode, label) ->
-                FilterChip(
-                    selected = sleepTimerMode == mode,
-                    onClick = { onSleepTimer(mode) },
-                    label = { Text(label, color = Color.White) },
-                )
-            }
-        }
-
-        // [T09] A-B 循环与逐帧
-        Spacer(Modifier.height(16.dp))
-        Text("A-B 循环与逐帧", style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "A: ${state.abLoopA?.let { formatTime(it) } ?: "未设置"}  B: ${state.abLoopB?.let { formatTime(it) } ?: "未设置"}",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFD0D8D8),
-                modifier = Modifier.weight(1f),
-            )
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            TextButton(onClick = onSetAbA) { Text("设 A", color = Color.White) }
-            TextButton(onClick = onSetAbB) { Text("设 B", color = Color.White) }
-            TextButton(onClick = onClearAb) { Text("清除 AB", color = Color.White) }
-            TextButton(onClick = onFramePrev) { Text("上一帧", color = Color.White) }
-            TextButton(onClick = onFrameNext) { Text("下一帧", color = Color.White) }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        Text("Frayxel 插帧", style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("启用", modifier = Modifier.weight(1f), color = Color.White)
-            Switch(
-                checked = fg.enabled,
-                onCheckedChange = { onFgChange(fg.copy(enabled = it)) },
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("实时帧率胶囊", modifier = Modifier.weight(1f), color = Color.White)
-            Switch(
-                checked = fpsOverlayEnabled,
-                onCheckedChange = onFpsOverlayToggle,
-            )
-        }
-        if (fg.enabled) {
-            Spacer(Modifier.height(8.dp))
-            Text("输出倍率", style = MaterialTheme.typography.labelLarge, color = Color.White)
-            Spacer(Modifier.height(4.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FilterChip(
-                    selected = fg.fillDisplay,
-                    onClick = { onFgChange(fg.copy(fillDisplay = true)) },
-                    label = { Text("自动", color = Color.White) },
-                )
-                (2..6).forEach { m ->
-                    FilterChip(
-                        selected = !fg.fillDisplay && fg.multiplier == m,
-                        onClick = {
-                            onFgChange(fg.copy(fillDisplay = false, multiplier = m))
-                        },
-                        label = { Text("${m}×", color = Color.White) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("着色器变体", style = MaterialTheme.typography.labelLarge, color = Color.White)
-            Spacer(Modifier.height(4.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FilterChip(
-                    selected = !fg.performanceMode,
-                    onClick = { onFgChange(fg.copy(performanceMode = false)) },
-                    label = { Text("标准", color = Color.White) },
-                )
-                FilterChip(
-                    selected = fg.performanceMode,
-                    onClick = { onFgChange(fg.copy(performanceMode = true)) },
-                    label = { Text("性能", color = Color.White) },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("光流分辨率", style = MaterialTheme.typography.labelLarge, color = Color.White)
-            Spacer(Modifier.height(4.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FilterChip(
-                    selected = !fg.halfFlow,
-                    onClick = { onFgChange(fg.copy(halfFlow = false)) },
-                    label = { Text("全分辨率", color = Color.White) },
-                )
-                FilterChip(
-                    selected = fg.halfFlow,
-                    onClick = { onFgChange(fg.copy(halfFlow = true)) },
-                    label = { Text("半分辨率", color = Color.White) },
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("宽域运动（FXRT_WIDE_MOTION）", modifier = Modifier.weight(1f), color = Color.White)
-                Switch(
-                    checked = fg.wideMotion,
-                    onCheckedChange = { onFgChange(fg.copy(wideMotion = it)) },
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("GPU 计时（FXRT_TIMING）", modifier = Modifier.weight(1f), color = Color.White)
-                Switch(
-                    checked = fg.gpuTiming,
-                    onCheckedChange = { onFgChange(fg.copy(gpuTiming = it)) },
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("直通对比（Bypass）", modifier = Modifier.weight(1f), color = Color.White)
-                Switch(
-                    checked = fg.bypass,
-                    onCheckedChange = { onFgChange(fg.copy(bypass = it)) },
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("温控降级（严重过热时）", modifier = Modifier.weight(1f), color = Color.White)
-                Switch(
-                    checked = fg.thermalThrottleEnabled,
-                    onCheckedChange = { onFgChange(fg.copy(thermalThrottleEnabled = it)) },
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                if (state.lsfgActive) {
-                    "Frayxel 已运行：实际倍率 ${state.lsfgMultiplier}×，" +
-                        "${if (fg.halfFlow) "半" else "全"}分辨率光流，" +
-                        "${if (fg.performanceMode) "性能" else "标准"}着色器。"
-                } else if (fg.fillDisplay) {
-                    "自动补满：按源帧率和屏幕刷新率选择 2×~6×。"
-                } else {
-                    "固定按源帧率 ×${fg.multiplier} 生成，实际倍率不超过屏幕刷新率。"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.78f),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "宽域运动开启长距离搜索；GPU 计时在播放信息中显示光流/融合耗时。" +
-                    "切换帧生成参数会重新初始化 FXFG。",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.78f),
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        val context = LocalContext.current
-        TextButton(
-            onClick = {
-                val report = com.bbfg.player.util.DiagLog.exportShareReport(context)
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "FXFG Player 运行日志")
-                    putExtra(Intent.EXTRA_TEXT, report)
-                }
-                context.startActivity(
-                    Intent.createChooser(intent, "分享运行日志"),
-                )
-            },
-        ) {
-            Text("导出 / 分享运行日志", color = Color.White)
-        }
         Spacer(Modifier.height(24.dp))
     }
 }

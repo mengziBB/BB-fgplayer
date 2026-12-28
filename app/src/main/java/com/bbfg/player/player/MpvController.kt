@@ -366,9 +366,12 @@ object MpvController {
             updateSurfaceSize(width, height)
             return
         }
-        val (orientedW, orientedH) = normalizeOrientation(width, height)
-        displayWidth = max(orientedW, 1)
-        displayHeight = max(orientedH, 1)
+        // Geometry comes from the aspect-controlled Compose container and is
+        // already in display orientation. Do NOT transpose it again here: a
+        // portrait video fitted inside a landscape screen is legitimately
+        // taller than wide, and normalizing by configuration would stretch it.
+        displayWidth = max(width, 1)
+        displayHeight = max(height, 1)
         // A new Surface object must never reuse the previous FXFG output
         // binding: the old ANativeWindow may already be detached, which shows
         // up as a frozen/black picture after an orientation change.
@@ -389,20 +392,14 @@ object MpvController {
     fun updateSurfaceSize(width: Int, height: Int) {
         if (!initialized) return
         if (width <= 0 || height <= 0) return
-        // SurfaceHolder.surfaceChanged can deliver the previous rotation's
-        // portrait geometry after the Activity is already landscape. Trust the
-        // current configuration orientation and transpose stale dimensions so
-        // a portrait capture is never committed to a landscape swapchain.
-        val (orientedW, orientedH) = normalizeOrientation(width, height)
-        if (orientedW != width || orientedH != height) {
-            DiagLog.log(
-                "surface",
-                "transpose stale geometry ${width}x$height -> ${orientedW}x$orientedH",
-            )
-        }
-        val sizeChanged = orientedW != displayWidth || orientedH != displayHeight
-        displayWidth = orientedW
-        displayHeight = orientedH
+        // The SurfaceView is laid out by the aspect-controlled Compose
+        // container, so its measured width/height are authoritative in the
+        // current display orientation. Never transpose them by screen
+        // orientation: "fit"/"fill" for a portrait video inside a landscape
+        // screen intentionally produces a portrait-shaped Surface.
+        val sizeChanged = width != displayWidth || height != displayHeight
+        displayWidth = width
+        displayHeight = height
         if (lsfgActive || lsfgStarting) {
             // A delayed orientation callback often arrives after
             // surfaceChanged already restarted FXFG at the same size.
@@ -535,6 +532,14 @@ object MpvController {
                     appliedVo = nextVo
                     DiagLog.log("surface", "mpv VO switch -> $nextVo")
                 }
+                // Capture path (FXFG ImageReader) always receives the pure,
+                // unmodified source frame: keepaspect=yes + panscan=0 +
+                // aspect-override=-1. All fit/fill/stretch/16:9/4:3 geometry
+                // is handled once by the SurfaceView container + FXFG output,
+                // so mpv and the display never double-transform the picture.
+                // On the direct display Surface we apply the same mode via mpv
+                // so FXFG-off behaves identically to FXFG-on.
+                applyAspectProperties(capture = isCaptureSurface)
                 runCatching { mpvCore.setPropertyString("force-window", "yes") }
                 DiagLog.log(
                     "surface",
@@ -834,10 +839,12 @@ object MpvController {
             "lsfg",
             "start display=${displayWidth}x$displayHeight " +
                 "video=${videoState.videoWidth}x${videoState.videoHeight} rot=${videoState.videoRotation} " +
+                "aspect=${videoState.aspectMode} " +
                 "capture=${captureW}x$captureH mult=${multiplier}x " +
                 "flow=${if (activeConfig.halfFlow) "half" else "full"} " +
                 "perf=${activeConfig.performanceMode} wide=${activeConfig.wideMotion} " +
                 "timing=$fgGpuTiming refresh=$deviceRefreshRate " +
+                "${mpvRenderOptionsText()} " +
                 "thermal=$thermalStatus powersave=$powerSaveMode " +
                 "thermalThrottle=${thermalThrottledText()}",
         )
@@ -1114,10 +1121,12 @@ object MpvController {
         DiagLog.log(
             "lsfg",
             "active video=${activeVideo.videoWidth}x${activeVideo.videoHeight} rot=${activeVideo.videoRotation} " +
+                "aspect=${activeVideo.aspectMode} " +
                 "capture=${captureW}x$captureH mult=${multiplier}x " +
                 "flow=${if (activeConfig.halfFlow) "half" else "full"} " +
                 "perf=${activeConfig.performanceMode} wide=${activeConfig.wideMotion} " +
-                "timing=$fgGpuTiming thermal=$thermalStatus powersave=$powerSaveMode " +
+                "timing=$fgGpuTiming ${mpvRenderOptionsText()} " +
+                "thermal=$thermalStatus powersave=$powerSaveMode " +
                 "thermalThrottle=${thermalThrottledText()}",
         )
     }
@@ -1157,7 +1166,7 @@ object MpvController {
         val props = listOf(
             "vo", "current-vo", "vo-configured", "wid", "android-surface-size",
             "estimated-frame-count", "vo-delayed-frame-count", "hwdec", "hwdec-current",
-            "egl-output-format", "keepaspect", "panscan",
+            "egl-output-format", "keepaspect", "panscan", "video-aspect-override",
             "video-zoom", "video-params/w", "video-params/h", "video-params/par",
             "video-params/aspect", "width", "height", "dwidth", "dheight",
             "osd-dimensions/w", "osd-dimensions/h", "osd-dimensions/aspect",
@@ -1176,6 +1185,12 @@ object MpvController {
         }
         return n == 1
     }
+
+    /** mpv render pipeline snapshot included in [lsfg] start/active logs (P2 diagnostics). */
+    private fun mpvRenderOptionsText(): String =
+        "hwdec=${safeMpvProperty("hwdec")} hwdecCurrent=${safeMpvProperty("hwdec-current")} " +
+            "scale=${safeMpvProperty("scale")} deband=${safeMpvProperty("deband")} " +
+            "ditherDepth=${safeMpvProperty("dither-depth")}"
 
     private fun thermalThrottledText(): String = when {
         !fgConfig.thermalThrottleEnabled -> "disabled"
@@ -1502,38 +1517,65 @@ object MpvController {
 
     // ---------------- [T05] 画面比例 / 外挂字幕音轨 / 音量增益 / 字幕进阶 / AB 循环 / 逐帧 / 章节 ----------------
     fun setAspectMode(mode: String) {
-        val m = mode.ifBlank { "fit" }
+        val m = when (mode) {
+            "fill", "stretch", "16:9", "4:3" -> mode
+            else -> "fit"
+        }
         _state.update { it.copy(aspectMode = m) }
+        val st = _state.value
+        DiagLog.log(
+            "aspect",
+            "mode=$m video=${st.videoWidth}x${st.videoHeight} rot=${st.videoRotation} " +
+                "display=${displayWidth}x$displayHeight",
+        )
+        if (!initialized) return
+        val captureSurface = runCatching { captureReader?.surface }.getOrNull()
+        val onCapture = captureSurface != null && mpvSurface === captureSurface
+        applyAspectProperties(capture = onCapture)
+    }
+
+    /**
+     * Unified aspect policy:
+     * - capture=true (FXFG ImageReader): mpv is always pure raw aspect
+     *   (keepaspect=yes, panscan=0, video-aspect-override=-1). The SurfaceView
+     *   container + FXFG output own fit/fill/stretch/16:9/4:3.
+     * - capture=false (direct/display SurfaceView): mpv applies the same
+     *   mode inside the container: fit/fill/16:9/4:3 use keepaspect=yes and
+     *   stretch uses keepaspect=no; 16:9 / 4:3 override inside the matching
+     *   container box. panscan is never raised above 0 (panscan=1.0 amplifies
+     *   optical-flow tearing).
+     */
+    private fun applyAspectProperties(capture: Boolean) {
         if (!initialized) return
         runCatching {
-            when (m) {
-                "fill" -> {
-                    mpvCore.setPropertyDouble("panscan", 1.0)
-                    mpvCore.setPropertyString("keepaspect", "yes")
-                    mpvCore.setPropertyString("video-aspect-override", "-1")
-                }
+            mpvCore.setPropertyDouble("panscan", 0.0)
+            if (capture) {
+                mpvCore.setPropertyString("keepaspect", "yes")
+                mpvCore.setPropertyString("video-aspect-override", "-1")
+                return@runCatching
+            }
+            when (_state.value.aspectMode) {
                 "stretch" -> {
-                    mpvCore.setPropertyDouble("panscan", 0.0)
                     mpvCore.setPropertyString("keepaspect", "no")
                     mpvCore.setPropertyString("video-aspect-override", "-1")
                 }
                 "16:9" -> {
-                    mpvCore.setPropertyDouble("panscan", 0.0)
                     mpvCore.setPropertyString("keepaspect", "yes")
                     mpvCore.setPropertyString("video-aspect-override", "16:9")
                 }
                 "4:3" -> {
-                    mpvCore.setPropertyDouble("panscan", 0.0)
                     mpvCore.setPropertyString("keepaspect", "yes")
                     mpvCore.setPropertyString("video-aspect-override", "4:3")
                 }
                 else -> {
-                    mpvCore.setPropertyDouble("panscan", 0.0)
                     mpvCore.setPropertyString("keepaspect", "yes")
                     mpvCore.setPropertyString("video-aspect-override", "-1")
                 }
             }
-        }.onFailure { Log.e(TAG, "setAspectMode failed: $m", it) }
+        }.onFailure {
+            Log.e(TAG, "applyAspectProperties failed capture=$capture", it)
+            DiagLog.log("aspect", "apply failed capture=$capture: ${it.message}")
+        }
     }
 
     fun addExternalSubtitle(pathOrUri: String): Boolean {

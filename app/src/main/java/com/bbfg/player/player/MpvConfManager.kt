@@ -25,6 +25,13 @@ object MpvConfManager {
         gpu-context=android
         hwdec=mediacodec
 
+        # --- 画面比例（由界面「画面比例」统一控制）---
+        # 播放页的 SurfaceView 容器负责 适应/填充/拉伸/16:9/4:3 的几何，
+        # FXFG 抓帧期间播放器会强制 mpv 使用 keepaspect=yes、panscan=0、
+        # video-aspect-override=-1，保证光流输入始终是纯净原始比例。
+        # 请勿写入 panscan=1.0：放大位移会加剧光流撕裂，且会被播放器覆盖。
+        # 诊断日志 [lsfg] start/active 会打印 hwdec/scale/deband/dither-depth。
+
         # --- 窗口 / OSD（本播放器使用 Compose 控件，但宏需要 OSD 文本）---
         # force-window 必须为 no：Android 的 gpu-context 在没有 Surface(wid)
         # 时创建窗口会触发 libmpv 的 assert 并导致进程 abort（闪退）。

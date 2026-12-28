@@ -1184,6 +1184,13 @@ private fun FrameGenSettingsContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "提示：高分辨率片源建议优先使用 2× + 全分辨率 + 标准着色器；" +
+                    "高倍率可能因原生库算法限制出现残影。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(12.dp))
             SwitchRow(
                 title = "宽域运动 FXRT_WIDE_MOTION",
