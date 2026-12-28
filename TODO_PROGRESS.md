@@ -148,3 +148,14 @@
   - 备注：已用代理实测 `releases/latest` 重定向至 `/releases/tag/v1.2.0`、`expanded_assets/v1.2.0` 含 APK 链接与 `sha256:dbefb53c...`、`releases.atom` 可读取标题与说明，正则解析结果一致。
 - [x] 验证与构建（403 回退修复）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,244,734 字节（72.71 MB），SHA-256 `9BDC20C5B1E92CCF8C4A61231553B7E5C9A7A5B7377D5DA7EAFAF26294F060D0`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK。
+
+### 2026-12-28 发布：v1.2.1（versionCode 12）
+
+- [x] Git 推送与标签
+  - 备注：分支 `fix/imagereader-rgbx-compat-20261224` 已推送至 `origin`（`258476e..0db8c3f`）；附注标签 `v1.2.1` 已创建并推送至 `0db8c3f79f40670c0bbb9cb178d33f275f241ee7`。
+- [x] GitHub Release 发布
+  - 备注：Release `BB-fgplayer v1.2.1` 已发布（非 draft / 非 prerelease，GitHub 最新 Release 为 `v1.2.1`）：https://github.com/mengziBB/BB-fgplayer/releases/tag/v1.2.1
+  - 附件：`BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk`，76,244,734 字节，GitHub digest `sha256:9bdc20c5b1e92ccf8c4a61231553b7e5c9a7a5b7377d5da7eafaf26294f060d0`（与本地/桌面 APK SHA-256 一致）。
+  - 发布说明：完整列出画面比例与插帧、跳过片头片尾、播放器 UI、媒体库/播放列表/历史、界面改版、应用内更新（含 403 网页回退）、兼容性与签名提醒。
+- [x] 发布后校验
+  - 备注：本机 `apksigner` 对比确认 v1.2.1 与 v1.2.0 的签名证书 SHA-256 均为 `0da9553ea7082954aaa4d4d1c398f1457537fdd6f8920a98d8e555140ab11360`，可覆盖安装并保持后续应用内更新签名一致；实测 GitHub 未认证 API 正好返回 403 限流时，`expanded_assets/v1.2.1` 与 `releases.atom` 网页回退均可获取 v1.2.1 的 APK 链接、说明与 `sha256:9bdc20c5...` 摘要；`gh api releases/latest` 确认最新 Release 为 `v1.2.1`，当前 1.2.1 客户端检查更新返回「已是最新版本」，后续发布 `> 1.2.1` 即可触发应用内更新。
