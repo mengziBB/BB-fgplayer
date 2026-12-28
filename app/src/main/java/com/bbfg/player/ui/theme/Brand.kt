@@ -16,9 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,15 +62,6 @@ object BrandColors {
             listOf(Color(0xFF1D4ED8), Color(0xFF0EA5E9))
         }
     }
-}
-
-/** 全局主界面背景：顶部柔和主题色光晕，向下渐变到背景色。 */
-@Composable
-fun brandScreenBrush(): Brush {
-    val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.background.luminance() < 0.45f
-    val top = scheme.primaryContainer.copy(alpha = if (isDark) 0.38f else 0.55f)
-    return Brush.verticalGradient(listOf(top, scheme.background, scheme.background))
 }
 
 /** 圆角胶囊操作按钮，用于媒体库/播放列表的轻量操作入口。 */

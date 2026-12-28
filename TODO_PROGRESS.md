@@ -106,3 +106,14 @@
   - 备注：新增 `ui/theme/Brand.kt`（青绿/天蓝/琥珀/珊瑚品牌色、`brandScreenBrush()` 顶部光晕渐变、`BrandActionPill` 胶囊按钮）；`Theme.kt` 重写浅色/深色完整 Material 3 色板并补齐 `surfaceContainer*`；`SettingsStore.dynamicColor()` 默认改为 `false`、`ThemeState` 与重置默认同步为 `false`（设置页仍可手动开启动态取色）；`AppRoot` 全屏渐变背景 + 半透明底部导航 + 胶囊选中态；`LibraryScreen` 源选择/分类切换/搜索/继续观看/列表项全部改为圆角卡片与胶囊按钮；`HistoryScreen` 改为顶部渐变标题 + 圆角搜索框 + 日期分组圆点 + 渐变播放按钮卡片的播放历史列表（含进度条、目录、删除）；`PlaylistScreen` 改为胶囊播放列表选择器 + 彩色胶囊工具栏 + 渐变播放按钮卡片列表 + 空状态插画。
 - [x] 验证与构建（UI 改版）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,096,635 字节（72.57 MB），SHA-256 `09CDD955B6FDF754A17B2AF9EA14390155B3720F459D4179D25E4D574779AB3C`；已复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+### 2026-12-28 修复：深色模式文字颜色 + 取消全屏渐变背景 + 动态色彩默认开启
+
+- [x] 修复设置页等深色模式下大量文字仍为黑色
+  - 备注：根因是 `AppRoot` 使用透明 `Scaffold` 且根 `Box` 只设置背景未提供内容色，`MaterialTheme` 不会自动设置 `LocalContentColor`，未显式写 `color` 的 `Text`（设置页大量使用）回落到默认黑色。修复：`AppRoot` 最外层 `CompositionLocalProvider(LocalContentColor provides scheme.onBackground)`，同时 `Scaffold(contentColor = scheme.onBackground, containerColor = Color.Transparent)`；浅色/深色切换时默认文字自动跟随 `onBackground`。
+- [x] 取消全屏渐变背景
+  - 备注：`AppRoot` 根背景改为 `MaterialTheme.colorScheme.background` 纯色，移除 `brandScreenBrush()` 函数及引用；保留卡片渐变、渐变播放按钮、胶囊按钮等局部设计。
+- [x] 动态色彩默认恢复开启
+  - 备注：`SettingsStore.dynamicColor()` 默认恢复 `true`，`ThemeState.dynamic`、`LsfgTheme(dynamicColor = true)`、`SettingsViewModel` 重置默认同步恢复为 `true`；Android 12+ 默认跟随壁纸取色，用户关闭后使用内置青绿/深色配色；`README.md` 已同步更新。
+- [x] 验证与构建（修复后）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,097,779 字节（72.57 MB），SHA-256 `48C9588B6D776F99E304FA88F97D756960FE2B4727FA3F25C620337B97A2C930`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
