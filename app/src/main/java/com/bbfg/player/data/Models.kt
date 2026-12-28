@@ -41,6 +41,7 @@ data class MediaEntry(
     val size: Long = 0L,
     val lastModified: String = "",
     val durationMs: Long = 0L,
+    val localPath: String = "",
 )
 
 // [PLAYLIST] 播放模式：单个循环 / 随机播放 / 顺序播放 / 列表循环

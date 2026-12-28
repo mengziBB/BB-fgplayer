@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.HardwareBuffer
 import android.media.ImageReader
@@ -17,6 +18,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.PixelCopy
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import com.bbfg.player.data.AudioTrack
@@ -1428,11 +1430,40 @@ object MpvController {
         val ctx = context.applicationContext
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val tmp = File(ctx.cacheDir, "fxfg-shot-$stamp.png")
+        val hwdecCurrent = safeMpvProperty("hwdec-current").lowercase(Locale.US)
+        val isOpaqueMediaCodec = hwdecCurrent.startsWith("mediacodec") && !hwdecCurrent.endsWith("-copy")
+        val surface = displaySurface?.takeIf { it.isValid }
+        DiagLog.log(
+            "screenshot",
+            "开始截图 hwdec-current=$hwdecCurrent vo=$effectiveVo fg=$fgEnabled " +
+                "surfaceValid=${surface != null} size=${displayWidth}x$displayHeight",
+        )
+        // Android 上 hwdec=mediacodec（零拷贝不透明 Surface）时，libmpv 的
+        // screenshot-to-file video 无法回读帧缓冲，会静默失败导致超时。
+        // 优先使用 PixelCopy 直接抓取当前显示 Surface；若为软解/copy 模式则优先走 mpv 截图，超时再回退 PixelCopy。
+        if (isOpaqueMediaCodec && surface != null) {
+            screenshotViaPixelCopy(ctx, surface, tmp, stamp, onResult)
+            return
+        }
+        screenshotViaMpv(ctx, tmp, stamp, fallbackSurface = surface, onResult = onResult)
+    }
+
+    private fun screenshotViaMpv(
+        ctx: Context,
+        tmp: File,
+        stamp: String,
+        fallbackSurface: Surface?,
+        onResult: (String) -> Unit,
+    ) {
         runCatching {
             mpvCore.command(arrayOf("screenshot-to-file", tmp.absolutePath, "video"))
         }.onFailure {
-            DiagLog.log("screenshot", "请求失败: ${it.message}")
-            onResult("截图失败：${it.message}")
+            DiagLog.log("screenshot", "mpv screenshot-to-file 请求失败: ${it.message}")
+            if (fallbackSurface != null && fallbackSurface.isValid) {
+                screenshotViaPixelCopy(ctx, fallbackSurface, tmp, stamp, onResult)
+            } else {
+                onResult("截图失败：${it.message}")
+            }
             return
         }
         var attempts = 0
@@ -1442,14 +1473,76 @@ object MpvController {
                 return
             }
             attempts++
-            if (attempts > 50) {
+            if (attempts > 20) {
                 tmp.delete()
-                onResult("截图超时")
+                DiagLog.log("screenshot", "mpv screenshot-to-file 未生成文件，尝试回退 PixelCopy")
+                if (fallbackSurface != null && fallbackSurface.isValid) {
+                    screenshotViaPixelCopy(ctx, fallbackSurface, tmp, stamp, onResult)
+                } else {
+                    onResult("截图失败：当前渲染表面不可用")
+                }
                 return
             }
             mainHandler.postDelayed({ poll() }, 100L)
         }
         mainHandler.postDelayed({ poll() }, 100L)
+    }
+
+    private fun screenshotViaPixelCopy(
+        ctx: Context,
+        surface: Surface,
+        tmp: File,
+        stamp: String,
+        onResult: (String) -> Unit,
+    ) {
+        val w = displayWidth.takeIf { it > 0 } ?: _state.value.videoWidth
+        val h = displayHeight.takeIf { it > 0 } ?: _state.value.videoHeight
+        if (w <= 0 || h <= 0) {
+            DiagLog.log("screenshot", "PixelCopy 失败：无效尺寸 ${w}x$h")
+            onResult("截图失败：尚未获取视频画面尺寸")
+            return
+        }
+        val bitmap = runCatching { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }
+            .getOrElse {
+                DiagLog.log("screenshot", "创建 Bitmap 失败: ${it.message}")
+                onResult("截图失败：${it.message}")
+                return
+            }
+        runCatching {
+            PixelCopy.request(
+                surface,
+                bitmap,
+                { result ->
+                    if (result != PixelCopy.SUCCESS) {
+                        bitmap.recycle()
+                        DiagLog.log("screenshot", "PixelCopy 失败 code=$result")
+                        onResult("截图失败（错误码 $result）")
+                        return@request
+                    }
+                    Thread {
+                        val saved = runCatching {
+                            tmp.outputStream().use { out ->
+                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                            }
+                        }
+                        bitmap.recycle()
+                        if (saved.isSuccess && tmp.exists() && tmp.length() > 0) {
+                            saveScreenshotToGallery(ctx, tmp, stamp, onResult)
+                        } else {
+                            val err = saved.exceptionOrNull()?.message ?: "写入临时文件失败"
+                            DiagLog.log("screenshot", "PixelCopy 编码 PNG 失败: $err")
+                            runCatching { tmp.delete() }
+                            mainHandler.post { onResult("截图失败：$err") }
+                        }
+                    }.start()
+                },
+                mainHandler,
+            )
+        }.onFailure {
+            bitmap.recycle()
+            DiagLog.log("screenshot", "PixelCopy 请求异常: ${it.message}")
+            onResult("截图失败：${it.message}")
+        }
     }
 
     private fun saveScreenshotToGallery(

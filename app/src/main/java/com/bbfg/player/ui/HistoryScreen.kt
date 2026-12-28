@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ import com.bbfg.player.LsfgApp
 import com.bbfg.player.data.HistoryEntry
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.util.formatTime
+import com.bbfg.player.webdav.LocalRepository
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -192,6 +194,11 @@ private fun HistoryRow(
     onPlay: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var folderName by remember(entry.url) { mutableStateOf<String?>(null) }
+    LaunchedEffect(entry.url) {
+        folderName = LocalRepository.findFolderNameForVideo(context, entry.url)
+    }
     val percent = if (entry.duration > 0) {
         (entry.position / entry.duration * 100).toInt().coerceIn(0, 100)
     } else {
@@ -213,7 +220,16 @@ private fun HistoryRow(
                 }
                 append(" · $date")
             }
-            Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column {
+                folderName?.let { folder ->
+                    Text(
+                        "目录：$folder",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         },
         leadingContent = {
             Icon(

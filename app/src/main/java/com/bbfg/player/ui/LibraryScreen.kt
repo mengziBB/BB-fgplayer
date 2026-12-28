@@ -1,20 +1,14 @@
 package com.bbfg.player.ui
 
 import android.app.Activity
-import android.app.RecoverableSecurityException
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
-import android.provider.DocumentsContract
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -45,6 +40,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Folder
@@ -61,14 +58,15 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -83,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -116,6 +115,7 @@ import com.bbfg.player.util.isAudioFile
 import com.bbfg.player.util.isPlayableMedia
 import com.bbfg.player.util.isVideoFile
 import com.bbfg.player.webdav.LocalRepository
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -140,74 +140,28 @@ fun LibraryScreen(
     var playlists by remember { mutableStateOf(store.playlists()) }
     var addTargetId by remember { mutableStateOf(SettingsStore.DEFAULT_PLAYLIST_ID) }
     var showPlaylistTargets by remember { mutableStateOf(false) }
-    // [T04] 本地视频长按操作菜单 / 详情 / 删除 / 加入播放列表
+    // [T04] 本地视频长按操作菜单 / 详情 / 加入播放列表（已按需求移除删除文件功能）
     var actionEntry by remember { mutableStateOf<MediaEntry?>(null) }
     var detailEntry by remember { mutableStateOf<MediaEntry?>(null) }
     var addToPlaylistEntry by remember { mutableStateOf<MediaEntry?>(null) }
-    var deleteConfirmEntry by remember { mutableStateOf<MediaEntry?>(null) }
-    var pendingSystemDelete by remember { mutableStateOf<MediaEntry?>(null) }
-    val deleteLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        val target = pendingSystemDelete
-        pendingSystemDelete = null
-        if (result.resultCode == Activity.RESULT_OK && target != null) {
-            Toast.makeText(context, "已删除「${target.name}」", Toast.LENGTH_SHORT).show()
-            history = store.history()
-            vm.refresh()
-        } else if (target != null) {
-            Toast.makeText(context, "已取消删除", Toast.LENGTH_SHORT).show()
+    // [2026-12-28] 媒体库多选模式：支持多选多个文件夹或多选多个视频文件批量加入播放列表
+    val scope = rememberCoroutineScope()
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedUrls by remember { mutableStateOf(setOf<String>()) }
+    var showBatchAddDialog by remember { mutableStateOf(false) }
+    var batchAdding by remember { mutableStateOf(false) }
+
+    fun toggleSelect(entry: MediaEntry) {
+        selectedUrls = if (entry.url in selectedUrls) {
+            selectedUrls - entry.url
+        } else {
+            selectedUrls + entry.url
         }
     }
 
-    fun startDelete(entry: MediaEntry) {
-        val resolver = context.contentResolver
-        val uri = runCatching { Uri.parse(entry.url) }.getOrNull()
-        if (uri == null) {
-            Toast.makeText(context, "无法解析文件地址", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            val deleted = if (entry.url.startsWith("content://media/")) {
-                resolver.delete(uri, null, null) > 0
-            } else {
-                DocumentsContract.deleteDocument(resolver, uri)
-            }
-            if (deleted) {
-                Toast.makeText(context, "已删除「${entry.name}」", Toast.LENGTH_SHORT).show()
-                history = store.history()
-                vm.refresh()
-            } else {
-                Toast.makeText(context, "删除失败：系统未允许或文件不存在", Toast.LENGTH_SHORT).show()
-            }
-        } catch (e: RecoverableSecurityException) {
-            // Android 10：抛出可恢复安全异常，交由系统弹窗确认
-            pendingSystemDelete = entry
-            runCatching {
-                deleteLauncher.launch(
-                    IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build(),
-                )
-            }.onFailure {
-                pendingSystemDelete = null
-                Toast.makeText(context, "无法发起系统删除确认：${it.message}", Toast.LENGTH_SHORT).show()
-            }
-        } catch (e: SecurityException) {
-            // Android 11+：MediaStore 文件需通过 createDeleteRequest 获取系统确认
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && entry.url.startsWith("content://media/")) {
-                pendingSystemDelete = entry
-                runCatching {
-                    val pi = MediaStore.createDeleteRequest(resolver, listOf(uri))
-                    deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                }.onFailure {
-                    pendingSystemDelete = null
-                    Toast.makeText(context, "无法发起系统删除确认：${it.message}", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                Toast.makeText(context, "删除失败：没有该文件的删除权限", Toast.LENGTH_SHORT).show()
-            }
-        } catch (e: Exception) {
-            Toast.makeText(context, "删除失败：${e.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
-        }
+    fun exitMultiSelect() {
+        multiSelectMode = false
+        selectedUrls = emptySet()
     }
 
     fun longPressAction(entry: MediaEntry) {
@@ -216,10 +170,6 @@ fun LibraryScreen(
         } else if (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://")) {
             actionEntry = entry
         }
-    }
-    // [PATCH-11/13] 长按整机视频文件夹：先弹确认框，点「是」后才排除，避免误操作
-    val onRequestExcludeFolder: (MediaEntry) -> Unit = { entry ->
-        pendingExcludeFolder = entry
     }
 
     LaunchedEffect(Unit) {
@@ -232,9 +182,10 @@ fun LibraryScreen(
     }
     LaunchedEffect(state.currentUrl) {
         history = store.history()
+        exitMultiSelect()
     }
 
-    LaunchedEffect(state.currentUrl) {
+    LaunchedEffect(state.scrollIndex, state.currentUrl) {
         if (state.scrollIndex > 0) listState.scrollToItem(state.scrollIndex)
     }
     LaunchedEffect(listState) {
@@ -242,59 +193,91 @@ fun LibraryScreen(
     }
 
     BackHandler {
-        if (!vm.goBack()) (context as? Activity)?.finish()
+        if (multiSelectMode) {
+            exitMultiSelect()
+        } else if (!vm.goBack()) {
+            (context as? Activity)?.finish()
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("媒体库") },
+            title = { Text(if (multiSelectMode) "已选 ${selectedUrls.size} 项" else "媒体库") },
             actions = {
-                IconButton(onClick = { showUrlDialog = true }) {
-                    Icon(Icons.Filled.Link, contentDescription = "播放网络链接")
-                }
-                Box {
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(
-                            if (state.sortMode == "name") Icons.Filled.SortByAlpha
-                            else Icons.Filled.ArrowUpward,
-                            contentDescription = "排序",
-                        )
+                if (multiSelectMode) {
+                    val allUrls = state.entries.map { it.url }.toSet()
+                    val allSelected = allUrls.isNotEmpty() && selectedUrls.size == allUrls.size
+                    TextButton(
+                        enabled = allUrls.isNotEmpty() && !batchAdding,
+                        onClick = { selectedUrls = if (allSelected) emptySet() else allUrls },
+                    ) { Text(if (allSelected) "取消全选" else "全选") }
+                    TextButton(
+                        enabled = selectedUrls.isNotEmpty() && !batchAdding,
+                        onClick = {
+                            playlists = store.playlists()
+                            showBatchAddDialog = true
+                        },
+                    ) { Text("加入列表") }
+                    IconButton(enabled = !batchAdding, onClick = { exitMultiSelect() }) {
+                        Icon(Icons.Filled.Close, contentDescription = "退出多选")
                     }
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
+                } else {
+                    IconButton(
+                        enabled = state.entries.isNotEmpty(),
+                        onClick = {
+                            multiSelectMode = true
+                            selectedUrls = emptySet()
+                        },
                     ) {
-                        listOf(
-                            "name" to "按名称",
-                            "time" to "按修改时间",
-                            "size" to "按大小",
-                        ).forEach { (mode, label) ->
+                        Icon(Icons.Filled.Checklist, contentDescription = "多选")
+                    }
+                    IconButton(onClick = { showUrlDialog = true }) {
+                        Icon(Icons.Filled.Link, contentDescription = "播放网络链接")
+                    }
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(
+                                if (state.sortMode == "name") Icons.Filled.SortByAlpha
+                                else Icons.Filled.ArrowUpward,
+                                contentDescription = "排序",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                        ) {
+                            listOf(
+                                "name" to "按名称",
+                                "time" to "按修改时间",
+                                "size" to "按大小",
+                            ).forEach { (mode, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    onClick = {
+                                        vm.setSortMode(mode)
+                                        showSortMenu = false
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text(label) },
+                                text = { Text(if (state.sortAsc) "切换为降序" else "切换为升序") },
                                 onClick = {
-                                    vm.setSortMode(mode)
+                                    vm.toggleSort()
                                     showSortMenu = false
                                 },
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text(if (state.sortAsc) "切换为降序" else "切换为升序") },
-                            onClick = {
-                                vm.toggleSort()
-                                showSortMenu = false
-                            },
+                    }
+                    // [PATCH-07] 切换缩略图网格 / 列表模式（默认缩略图模式）
+                    IconButton(onClick = { vm.toggleGridMode() }) {
+                        Icon(
+                            if (state.gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
+                            contentDescription = if (state.gridMode) "切换为列表模式" else "切换为缩略图模式",
                         )
                     }
-                }
-                // [PATCH-07] 切换缩略图网格 / 列表模式（默认缩略图模式）
-                IconButton(onClick = { vm.toggleGridMode() }) {
-                    Icon(
-                        if (state.gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
-                        contentDescription = if (state.gridMode) "切换为列表模式" else "切换为缩略图模式",
-                    )
-                }
-                IconButton(onClick = { vm.refresh() }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+                    IconButton(onClick = { vm.refresh() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+                    }
                 }
             },
         )
@@ -528,7 +511,9 @@ fun LibraryScreen(
                 state.gridMode -> {
                     val gridState = rememberLazyGridState()
                     val onEntryClick: (MediaEntry) -> Unit = { entry ->
-                        if (entry.isDirectory) {
+                        if (multiSelectMode) {
+                            toggleSelect(entry)
+                        } else if (entry.isDirectory) {
                             vm.openDirectory(entry)
                         } else if (isPlayableMedia(entry.name)) {
                             onPlay(
@@ -543,7 +528,7 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    // [PATCH-07] 默认缩略图网格模式（文件夹卡片 + 视频预览缩略图）
+                    // [PATCH-07] 默认缩略图网格模式（文件夹紧凑卡片 + 视频 1:1 毛玻璃预览图）
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 150.dp),
                         state = gridState,
@@ -556,8 +541,12 @@ fun LibraryScreen(
                             MediaGridCard(
                                 entry = entry,
                                 history = history,
+                                multiSelectMode = multiSelectMode,
+                                selected = entry.url in selectedUrls,
                                 onClick = { onEntryClick(entry) },
-                                onLongClick = if (
+                                onLongClick = if (multiSelectMode) {
+                                    null
+                                } else if (
                                     (atFolderRoot && entry.isDeviceVideoFolder()) ||
                                     (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
                                 ) {
@@ -569,35 +558,46 @@ fun LibraryScreen(
                         }
                     }
                 }
-                else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    items(state.entries, key = { it.url }) { entry ->
-                        MediaRow(
-                            entry = entry,
-                            onClick = {
-                                if (entry.isDirectory) {
-                                    vm.openDirectory(entry)
-                                } else if (isPlayableMedia(entry.name)) {
-                                    onPlay(
-                                        PlayerRequest(
-                                            title = entry.name,
-                                            url = entry.url,
-                                            headers = vm.headersForCurrent(),
-                                            subtitles = findSubtitlesFor(entry, state.rawEntries),
-                                            sourceKey = state.selectedKey ?: "",
-                                            fromAllVideos = inAllVideos,
-                                        ),
-                                    )
-                                }
-                            },
-                            onLongClick = if (
-                                (atFolderRoot && entry.isDeviceVideoFolder()) ||
-                                (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
-                            ) {
-                                { longPressAction(entry) }
-                            } else {
-                                null
-                            },
-                        )
+                else -> {
+                    val currentDirLabel = state.crumbTitles.joinToString(" / ").takeIf { it.isNotBlank() }
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        items(state.entries, key = { it.url }) { entry ->
+                            MediaRow(
+                                entry = entry,
+                                fallbackLocation = currentDirLabel,
+                                resolveFolderFromUri = inAllVideos,
+                                multiSelectMode = multiSelectMode,
+                                selected = entry.url in selectedUrls,
+                                onClick = {
+                                    if (multiSelectMode) {
+                                        toggleSelect(entry)
+                                    } else if (entry.isDirectory) {
+                                        vm.openDirectory(entry)
+                                    } else if (isPlayableMedia(entry.name)) {
+                                        onPlay(
+                                            PlayerRequest(
+                                                title = entry.name,
+                                                url = entry.url,
+                                                headers = vm.headersForCurrent(),
+                                                subtitles = findSubtitlesFor(entry, state.rawEntries),
+                                                sourceKey = state.selectedKey ?: "",
+                                                fromAllVideos = inAllVideos,
+                                            ),
+                                        )
+                                    }
+                                },
+                                onLongClick = if (multiSelectMode) {
+                                    null
+                                } else if (
+                                    (atFolderRoot && entry.isDeviceVideoFolder()) ||
+                                    (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
+                                ) {
+                                    { longPressAction(entry) }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -657,7 +657,7 @@ fun LibraryScreen(
         )
     }
 
-    // [T04] 本地视频长按操作菜单：加入播放列表 / 查看详情 / 删除文件
+    // [T04] 本地视频长按操作菜单：加入播放列表 / 查看详情（已移除删除文件功能，避免误删）
     actionEntry?.let { entry ->
         AlertDialog(
             onDismissRequest = { actionEntry = null },
@@ -678,18 +678,116 @@ fun LibraryScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("查看详情") }
-                    TextButton(
-                        onClick = {
-                            actionEntry = null
-                            deleteConfirmEntry = entry
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("删除文件", color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { actionEntry = null }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showBatchAddDialog) {
+        val currentLists = store.playlists()
+        val chosenEntries = state.entries.filter { it.url in selectedUrls }
+        val folderCount = chosenEntries.count { it.isDirectory }
+        val fileCount = chosenEntries.count { !it.isDirectory }
+        AlertDialog(
+            onDismissRequest = { if (!batchAdding) showBatchAddDialog = false },
+            title = { Text("批量加入播放列表") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "已选 ${chosenEntries.size} 项（${fileCount} 个文件，${folderCount} 个目录），请选择目标播放列表：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (batchAdding) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    currentLists.forEach { p ->
+                        TextButton(
+                            enabled = !batchAdding,
+                            onClick = {
+                                val srcKey = state.selectedKey.orEmpty()
+                                val localRoot = store.localRoots().firstOrNull { "l:${it.id}" == srcKey }
+                                batchAdding = true
+                                scope.launch {
+                                    val collected = mutableListOf<PlaylistItem>()
+                                    chosenEntries.forEach { e ->
+                                        if (!e.isDirectory) {
+                                            if (isPlayableMedia(e.name)) {
+                                                collected += PlaylistItem(
+                                                    title = e.name,
+                                                    url = e.url,
+                                                    sourceKey = srcKey,
+                                                    size = e.size,
+                                                    lastModified = e.lastModified,
+                                                    durationMs = e.durationMs,
+                                                )
+                                            }
+                                        } else if (e.url.startsWith(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)) {
+                                            val bucketId = e.url.removePrefix(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)
+                                            val children = runCatching {
+                                                LocalRepository.listDeviceVideosInBucket(context, bucketId)
+                                            }.getOrDefault(emptyList())
+                                            children.filter { !it.isDirectory && isPlayableMedia(it.name) }.forEach { c ->
+                                                collected += PlaylistItem(
+                                                    title = c.name,
+                                                    url = c.url,
+                                                    sourceKey = srcKey,
+                                                    size = c.size,
+                                                    lastModified = c.lastModified,
+                                                    durationMs = c.durationMs,
+                                                )
+                                            }
+                                        } else if (state.isLocal && localRoot != null) {
+                                            val children = runCatching {
+                                                LocalRepository.list(context, localRoot.treeUri, e.url)
+                                            }.getOrDefault(emptyList())
+                                            children.filter { !it.isDirectory && isPlayableMedia(it.name) }.forEach { c ->
+                                                collected += PlaylistItem(
+                                                    title = c.name,
+                                                    url = c.url,
+                                                    sourceKey = srcKey,
+                                                    size = c.size,
+                                                    lastModified = c.lastModified,
+                                                    durationMs = c.durationMs,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val deduped = collected.distinctBy { it.url }
+                                    batchAdding = false
+                                    showBatchAddDialog = false
+                                    if (deduped.isEmpty()) {
+                                        Toast.makeText(context, "所选项目中没有可加入的视频", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        store.addToPlaylist(p.id, deduped)
+                                        playlists = store.playlists()
+                                        exitMultiSelect()
+                                        Toast.makeText(
+                                            context,
+                                            "已加入 ${deduped.size} 个视频到「${p.name}」",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("${p.name}（${p.items.size}）", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    enabled = !batchAdding,
+                    onClick = { showBatchAddDialog = false },
+                ) { Text("取消") }
             },
         )
     }
@@ -762,30 +860,6 @@ fun LibraryScreen(
             },
             confirmButton = {
                 TextButton(onClick = { detailEntry = null }) { Text("关闭") }
-            },
-        )
-    }
-
-    deleteConfirmEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { deleteConfirmEntry = null },
-            title = { Text("删除文件？") },
-            text = {
-                Text(
-                    "将永久删除「${entry.name}」（${formatSize(entry.size)}）。\n\n" +
-                        "此操作不可撤销；Android 10+ 可能需要系统弹窗再次确认。",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleteConfirmEntry = null
-                        startDelete(entry)
-                    },
-                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteConfirmEntry = null }) { Text("取消") }
             },
         )
     }
@@ -977,88 +1051,158 @@ private fun entryFinished(entry: MediaEntry, history: List<HistoryEntry>): Boole
 private fun MediaGridCard(
     entry: MediaEntry,
     history: List<HistoryEntry> = emptyList(),
+    multiSelectMode: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
     val progress = entryProgress(entry, history)
     val finished = entryFinished(entry, history)
+    val cardShape = RoundedCornerShape(12.dp)
+    val cardModifier = Modifier
+        .fillMaxWidth()
+        .then(
+            if (multiSelectMode && selected) {
+                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape)
+            } else {
+                Modifier
+            },
+        )
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = cardModifier,
+        shape = cardShape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            containerColor = if (multiSelectMode && selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            },
         ),
     ) {
-        Column(Modifier.padding(8.dp)) {
-            // [PATCH-09] 缩略图比例改为 1:1；[T04] 底部进度条 + 右上角「已看完」角标
-            Box(
+        if (entry.isDirectory) {
+            // [2026-12-28] 缩略图模式下的文件夹改为紧凑小图标（约原尺寸 1/4 面积），并去掉多余的「文件夹」文字
+            Row(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                VideoThumbnailBox(
-                    entry = entry,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (progress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        trackColor = Color.Black.copy(alpha = 0.35f),
-                        color = MaterialTheme.colorScheme.primary,
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
-                if (finished) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black.copy(alpha = 0.72f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        entry.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (entry.size > 0) {
                         Text(
-                            "已看完",
-                            color = Color.White,
+                            formatSize(entry.size),
                             style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+                if (multiSelectMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onClick() },
+                    )
+                }
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                entry.name,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val sub = if (entry.isDirectory) {
-                if (entry.size > 0) "文件夹 · ${formatSize(entry.size)}" else "文件夹"
-            } else {
-                listOfNotNull(
+        } else {
+            Column(Modifier.padding(8.dp)) {
+                // [PATCH-09] 视频缩略图保持 1:1 毛玻璃完整预览；[T04] 底部进度条 + 右上角「已看完」角标
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f),
+                ) {
+                    VideoThumbnailBox(
+                        entry = entry,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (progress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(3.dp),
+                            trackColor = Color.Black.copy(alpha = 0.35f),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (multiSelectMode) {
+                        Checkbox(
+                            checked = selected,
+                            onCheckedChange = { onClick() },
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(2.dp),
+                        )
+                    }
+                    if (finished) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                "已看完",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    entry.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val sub = listOfNotNull(
                     fileExt(entry.name).uppercase().ifBlank { null },
                     formatSize(entry.size).ifBlank { null },
                     if (entry.durationMs > 0L) formatTime(entry.durationMs / 1000.0) else null,
                 ).joinToString(" · ")
-            }
-            if (sub.isNotBlank()) {
-                Text(
-                    sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (sub.isNotBlank()) {
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
 }
 
-// [PATCH-08] 列表模式改为纯文字展示（名称 + 类型/大小/日期），不显示缩略图
+// [PATCH-08] 列表模式改为纯文字展示（名称 + 目录地址 + 类型/大小/日期），不显示缩略图
 private fun formatEntryDate(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return ""
@@ -1074,9 +1218,24 @@ private fun formatEntryDate(raw: String): String {
 @Composable
 private fun MediaRow(
     entry: MediaEntry,
+    fallbackLocation: String? = null,
+    resolveFolderFromUri: Boolean = false,
+    multiSelectMode: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    var resolvedFolder by remember(entry.url, resolveFolderFromUri) { mutableStateOf<String?>(null) }
+    LaunchedEffect(entry.url, entry.localPath, resolveFolderFromUri) {
+        resolvedFolder = if (entry.localPath.isBlank() && resolveFolderFromUri && !entry.isDirectory) {
+            LocalRepository.findFolderNameForVideo(context, entry.url)
+        } else {
+            null
+        }
+    }
+    val locationLabel = (entry.localPath.takeIf { it.isNotBlank() } ?: resolvedFolder ?: fallbackLocation)
+        ?.takeIf { it.isNotBlank() }
     ListItem(
         headlineContent = {
             Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1085,7 +1244,6 @@ private fun MediaRow(
             val date = formatEntryDate(entry.lastModified).ifBlank { null }
             val sub = if (entry.isDirectory) {
                 listOfNotNull(
-                    "文件夹",
                     formatSize(entry.size).ifBlank { null },
                     date,
                 ).joinToString(" · ")
@@ -1097,9 +1255,34 @@ private fun MediaRow(
                     date,
                 ).joinToString(" · ")
             }
-            if (sub.isNotBlank()) Text(sub)
+            Column {
+                locationLabel?.let { dir ->
+                    Text(
+                        "目录：$dir",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+        leadingContent = if (multiSelectMode) {
+            {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onClick() },
+                )
+            }
+        } else {
+            null
+        },
+        colors = ListItemDefaults.colors(
+            containerColor = if (multiSelectMode && selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),

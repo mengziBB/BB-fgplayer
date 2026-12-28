@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +70,8 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
     var renameTarget by remember { mutableStateOf<Playlist?>(null) }
     var deleteTarget by remember { mutableStateOf<Playlist?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedUrls by remember { mutableStateOf(setOf<String>()) }
 
     fun reload(preferId: String? = selectedId) {
         val fresh = store.playlists()
@@ -82,6 +87,8 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
     LaunchedEffect(Unit) { reload() }
     // 从播放器返回或切到本页时刷新（列表可能被播放器侧删除）
     LaunchedEffect(selectedId) {
+        multiSelectMode = false
+        selectedUrls = emptySet()
         if (playlists.none { it.id == selectedId }) {
             reload(null)
         }
@@ -98,16 +105,52 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("播放列表") },
+            title = { Text(if (multiSelectMode) "已选 ${selectedUrls.size} 项" else "播放列表") },
             actions = {
-                IconButton(onClick = { showCreate = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = "新建播放列表")
-                }
-                IconButton(onClick = { renameTarget = selected }, enabled = selected != null) {
-                    Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = "重命名播放列表")
-                }
-                IconButton(onClick = { deleteTarget = selected }, enabled = selected != null) {
-                    Icon(Icons.Filled.Delete, contentDescription = "删除播放列表")
+                if (multiSelectMode) {
+                    val allUrls = selected?.items?.map { it.url }?.toSet().orEmpty()
+                    val allSelected = allUrls.isNotEmpty() && selectedUrls.size == allUrls.size
+                    TextButton(
+                        enabled = allUrls.isNotEmpty(),
+                        onClick = { selectedUrls = if (allSelected) emptySet() else allUrls },
+                    ) { Text(if (allSelected) "取消全选" else "全选") }
+                    TextButton(
+                        enabled = selectedUrls.isNotEmpty() && selected != null,
+                        onClick = {
+                            val target = selected ?: return@TextButton
+                            val count = selectedUrls.size
+                            selectedUrls.forEach { url -> store.removeFromPlaylist(target.id, url) }
+                            selectedUrls = emptySet()
+                            multiSelectMode = false
+                            reload(target.id)
+                            Toast.makeText(context, "已从「${target.name}」移出 $count 项", Toast.LENGTH_SHORT).show()
+                        },
+                    ) { Text("批量移出", color = MaterialTheme.colorScheme.error) }
+                    IconButton(onClick = {
+                        multiSelectMode = false
+                        selectedUrls = emptySet()
+                    }) {
+                        Icon(Icons.Filled.Close, contentDescription = "退出多选")
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            multiSelectMode = true
+                            selectedUrls = emptySet()
+                        },
+                        enabled = selected != null && selected.items.isNotEmpty(),
+                    ) {
+                        Icon(Icons.Filled.Checklist, contentDescription = "多选")
+                    }
+                    IconButton(onClick = { showCreate = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = "新建播放列表")
+                    }
+                    IconButton(onClick = { renameTarget = selected }, enabled = selected != null) {
+                        Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = "重命名播放列表")
+                    }
+                    IconButton(onClick = { deleteTarget = selected }, enabled = selected != null) {
+                        Icon(Icons.Filled.Delete, contentDescription = "删除播放列表")
+                    }
                 }
             },
         )
@@ -195,7 +238,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
         if (selected.items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "播放列表为空。\n可在媒体库长按本地视频选择「加入播放列表」，或在整机视频「所有视频」视图中批量加入。",
+                    "播放列表为空。\n可在媒体库使用多选批量加入，或长按本地视频选择「加入播放列表」。",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(24.dp),
@@ -207,6 +250,10 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 itemsIndexed(selected.items, key = { _, item -> item.url }) { index, item ->
+                    val checked = item.url in selectedUrls
+                    val toggleSelect = {
+                        selectedUrls = if (checked) selectedUrls - item.url else selectedUrls + item.url
+                    }
                     ListItem(
                         headlineContent = {
                             Text(
@@ -224,22 +271,37 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                             if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
                         leadingContent = {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            if (multiSelectMode) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { toggleSelect() },
+                                )
+                            } else {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
                         },
                         trailingContent = {
-                            IconButton(
-                                onClick = {
-                                    store.removeFromPlaylist(selected.id, item.url)
-                                    reload(selected.id)
-                                    Toast.makeText(context, "已从「${selected.name}」移除", Toast.LENGTH_SHORT).show()
-                                },
-                            ) {
-                                Icon(Icons.Filled.Delete, contentDescription = "移除")
+                            if (!multiSelectMode) {
+                                IconButton(
+                                    onClick = {
+                                        store.removeFromPlaylist(selected.id, item.url)
+                                        reload(selected.id)
+                                        Toast.makeText(context, "已从「${selected.name}」移出", Toast.LENGTH_SHORT).show()
+                                    },
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "移出播放列表")
+                                }
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPlay(requestFor(item, selected.id)) },
+                            .clickable {
+                                if (multiSelectMode) {
+                                    toggleSelect()
+                                } else {
+                                    onPlay(requestFor(item, selected.id))
+                                }
+                            },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
                 }

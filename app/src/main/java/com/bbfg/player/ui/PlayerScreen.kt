@@ -104,6 +104,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -154,7 +155,7 @@ import java.io.File
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private enum class PlayerSheet { None, Speed, Subtitle, Audio, More, Playlist, Chapters, SkipMarkers }
+private enum class PlayerSheet { None, Speed, PlaybackModes, Subtitle, Audio, More, Playlist, Chapters, SkipMarkers }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -176,10 +177,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var siblingIndex by remember { mutableStateOf(-1) }
     var loaded by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
-    // [PATCH-02] UI 交互触发计数，每次操作递增以重置 8 秒自动隐藏倒计时
+    // [PATCH-02] UI 交互触发计数，每次操作递增以重置自动隐藏倒计时（播放 5 秒 / 暂停 10 秒）
     var controlsInteraction by remember { mutableStateOf(0) }
     var sheet by remember { mutableStateOf(PlayerSheet.None) }
-    var resumePrompt by remember { mutableStateOf<Double?>(null) }
     var errorDismissed by remember { mutableStateOf(false) }
     var tracksRestoredFor by remember { mutableStateOf("") }
     val orientationMode = remember { settings.orientationMode() }
@@ -380,8 +380,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             playlistId = activeRequest.playlistId,
             fromAllVideos = activeRequest.fromAllVideos,
         )
-        resumePrompt = null
         errorDismissed = false
+        // [2026-12-28] 切集时关闭所有侧边面板，避免跳过片头片尾等面板残留在新视频上
+        sheet = PlayerSheet.None
         currentRequest = nextReq
         loaded = true
         MpvController.load(
@@ -484,10 +485,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
     }
 
-    // [PATCH-02] 全屏播放或暂停期间，无弹层打开时 8 秒自动隐藏 UI
+    // [PATCH-02] 无弹层打开时自动隐藏 UI：播放中 5 秒，暂停时停留 10 秒
     LaunchedEffect(controlsVisible, controlsInteraction, sheet, state.paused) {
         if (controlsVisible && sheet == PlayerSheet.None) {
-            delay(8_000)
+            delay(if (state.paused) 10_000 else 5_000)
             controlsVisible = false
         }
     }
@@ -540,15 +541,13 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         tracksRestoredFor = url
     }
 
-    LaunchedEffect(resumePrompt) {
-        if (resumePrompt != null) {
-            delay(12_000)
-            resumePrompt = null
-        }
-    }
-
     LaunchedEffect(state.error, state.lsfgError) {
         errorDismissed = false
+    }
+
+    // [2026-12-28] 打开/切换视频时强制复位侧边面板；跳过片头片尾设置只能由用户手动点击入口打开
+    LaunchedEffect(activeRequest.url) {
+        if (sheet == PlayerSheet.SkipMarkers) sheet = PlayerSheet.None
     }
 
     LaunchedEffect(activeRequest.url, activeRequest.sourceKey) {
@@ -837,7 +836,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 loaded = true
                                 val req = activeRequest
                                 val startAt = req.startPosition
-                                if (startAt > 5.0) resumePrompt = startAt
                                 errorDismissed = false
                                 MpvController.load(
                                     req.title,
@@ -1212,11 +1210,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     else -> siblings.isNotEmpty()
                 },
                 playbackMode = playbackMode,
-                onCyclePlaybackMode = {
-                    val next = playbackMode.next()
-                    playbackMode = next
-                    settings.setPlaybackMode(next)
-                    showHint("播放模式：${next.label}")
+                onOpenPlaybackMode = {
+                    sheet = PlayerSheet.PlaybackModes
                     poke()
                 },
                 skipMarkersActive = skipIntroEnabled || skipOutroEnabled,
@@ -1262,47 +1257,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             )
         }
 
-        resumePrompt?.let { pos ->
-            if (loaded) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = if (controlsVisible) 150.dp else 48.dp,
-                        ),
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xE6222222),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "已从 ${formatTime(pos)} 继续播放",
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = {
-                            MpvController.seekTo(0.0)
-                            settings.updateHistoryPosition(
-                                activeRequest.url,
-                                0.0,
-                                state.duration,
-                            )
-                            resumePrompt = null
-                            showHint("已从头开始播放")
-                        }) { Text("从头开始", color = MaterialTheme.colorScheme.primary) }
-                        TextButton(onClick = { resumePrompt = null }) {
-                            Text("知道了", color = Color.White.copy(alpha = 0.8f))
-                        }
-                    }
-                }
-            }
-        }
-
         val playerError = listOfNotNull(state.error, state.lsfgError).joinToString("\n")
         if (playerError.isNotBlank() && !errorDismissed) {
             Surface(
@@ -1344,7 +1298,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 fg = updated
                                 settings.saveFrameGen(updated)
                                 MpvController.setFrameGenRuntime(updated)
-                                resumePrompt = null
                                 errorDismissed = true
                                 showHint("已切换为固定 2× 重试")
                             }) { Text("2× 重试", color = Color.White) }
@@ -1354,7 +1307,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 errorDismissed = true
                                 loaded = true
                                 val req = activeRequest
-                                resumePrompt = null
                                 MpvController.load(
                                     req.title,
                                     req.url,
@@ -1369,7 +1321,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 errorDismissed = true
                                 val req = activeRequest
                                 val at = state.position.coerceAtLeast(0.0)
-                                resumePrompt = null
                                 MpvController.load(
                                     req.title,
                                     req.url,
@@ -1396,6 +1347,16 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 PlayerSheet.Speed -> SpeedSheet(state.speed) {
                     MpvController.setSpeed(it); sheet = PlayerSheet.None
                 }
+                PlayerSheet.PlaybackModes -> PlaybackModeSheet(
+                    current = playbackMode,
+                    onPick = { next ->
+                        playbackMode = next
+                        settings.setPlaybackMode(next)
+                        showHint("播放模式：${next.label}")
+                        sheet = PlayerSheet.None
+                        poke()
+                    },
+                )
                 PlayerSheet.Subtitle -> SubtitleSheet(
                     state = state,
                     onPick = {
@@ -1845,7 +1806,7 @@ private fun PlayerControls(
     hasPrevious: Boolean,
     hasNext: Boolean,
     playbackMode: PlaybackMode,
-    onCyclePlaybackMode: () -> Unit,
+    onOpenPlaybackMode: () -> Unit,
     skipMarkersActive: Boolean,
     onOpenSkipMarkers: () -> Unit,
     onPrevious: () -> Unit,
@@ -1951,61 +1912,61 @@ private fun PlayerControls(
             // [PATCH-03] FXFG 快捷调试选项（开关/倍率/着色器变体/光流分辨率）
             // [2026-12-28] 插帧选项整行上移到屏幕顶部标题栏下方，把进度条上方留给播放操作按钮
             FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 2.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 2.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                // 顶部插帧选项与下方操作按钮共用 52dp 高 / 15sp 字的工具栏 Chip 尺寸
+                // 顶部插帧选项不常点击：使用 40dp 高 / 13sp 字的紧凑 Chip，避免喧宾夺主
                 PanelFilterChip(
                     selected = fg.enabled,
                     onClick = { onFgChange(fg.copy(enabled = !fg.enabled)) },
                     text = if (fg.enabled) "插帧: 开" else "插帧: 关",
-                    height = PanelToolbarChipHeight,
-                    fontSize = PanelToolbarChipFontSize,
+                    height = PanelTopChipHeight,
+                    fontSize = PanelTopChipFontSize,
                 )
                 PanelFilterChip(
                     selected = fg.fillDisplay,
                     onClick = { onFgChange(fg.copy(fillDisplay = true)) },
                     text = "自动",
-                    height = PanelToolbarChipHeight,
-                    fontSize = PanelToolbarChipFontSize,
+                    height = PanelTopChipHeight,
+                    fontSize = PanelTopChipFontSize,
                 )
                 (2..6).forEach { m ->
                     PanelFilterChip(
                         selected = !fg.fillDisplay && fg.multiplier == m,
                         onClick = { onFgChange(fg.copy(fillDisplay = false, multiplier = m)) },
                         text = "${m}×",
-                        height = PanelToolbarChipHeight,
-                        fontSize = PanelToolbarChipFontSize,
+                        height = PanelTopChipHeight,
+                        fontSize = PanelTopChipFontSize,
                     )
                 }
                 PanelFilterChip(
                     selected = !fg.performanceMode,
                     onClick = { onFgChange(fg.copy(performanceMode = false)) },
                     text = "着色器: 标准",
-                    height = PanelToolbarChipHeight,
-                    fontSize = PanelToolbarChipFontSize,
+                    height = PanelTopChipHeight,
+                    fontSize = PanelTopChipFontSize,
                 )
                 PanelFilterChip(
                     selected = fg.performanceMode,
                     onClick = { onFgChange(fg.copy(performanceMode = true)) },
                     text = "着色器: 性能",
-                    height = PanelToolbarChipHeight,
-                    fontSize = PanelToolbarChipFontSize,
+                    height = PanelTopChipHeight,
+                    fontSize = PanelTopChipFontSize,
                 )
                 PanelFilterChip(
                     selected = !fg.halfFlow,
                     onClick = { onFgChange(fg.copy(halfFlow = false)) },
                     text = "光流: 全分辨率",
-                    height = PanelToolbarChipHeight,
-                    fontSize = PanelToolbarChipFontSize,
+                    height = PanelTopChipHeight,
+                    fontSize = PanelTopChipFontSize,
                 )
                 PanelFilterChip(
                     selected = fg.halfFlow,
                     onClick = { onFgChange(fg.copy(halfFlow = true)) },
                     text = "光流: 半分辨率",
-                    height = PanelToolbarChipHeight,
-                    fontSize = PanelToolbarChipFontSize,
+                    height = PanelTopChipHeight,
+                    fontSize = PanelTopChipFontSize,
                 )
             }
 
@@ -2014,158 +1975,101 @@ private fun PlayerControls(
             Spacer(Modifier.weight(1f))
 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                // [2026-12-28] 操作按钮改为与插帧选项同款描边胶囊 Chip，并整体放大；
-                // 最大宽度约束让宽屏也自然排成两行，而不是挤成一行小按钮。
+                // [2026-12-28] 操作按钮放入带底色与描边的圆角面板，固定均衡拆成两行：
+                // 第一行 6 个（无章节时 5 个），第二行 5 个；两行各自居中。
+                val actionPanelShape = RoundedCornerShape(20.dp)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    FlowRow(
-                        Modifier.widthIn(max = 980.dp).fillMaxWidth().padding(bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    Column(
+                        Modifier
+                            .widthIn(max = 980.dp)
+                            .fillMaxWidth()
+                            .clip(actionPanelShape)
+                            .background(Color(0xFF10282A).copy(alpha = 0.86f))
+                            .border(1.dp, Color(0xFF66FFF2).copy(alpha = 0.28f), actionPanelShape)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PanelActionChip(
-                            text = "${"%.2g".format(state.speed)}×",
-                            onClick = { onOpenSheet(PlayerSheet.Speed) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.Speed,
-                                    contentDescription = null,
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PlayerActionChip(
+                                text = "${"%.2g".format(state.speed)}×",
+                                icon = Icons.Filled.Speed,
+                                onClick = { onOpenSheet(PlayerSheet.Speed) },
+                            )
+                            // [2026-12-28] 播放模式改为弹出选项面板，不再循环切换
+                            PlayerActionChip(
+                                text = playbackMode.label,
+                                icon = playbackModeIcon(playbackMode),
+                                onClick = onOpenPlaybackMode,
+                            )
+                            // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
+                            PlayerActionChip(
+                                text = "跳片头尾",
+                                icon = Icons.Filled.SkipNext,
+                                onClick = onOpenSkipMarkers,
+                                selected = skipMarkersActive,
+                            )
+                            // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
+                            PlayerActionChip(
+                                text = "截图",
+                                icon = Icons.Filled.PhotoCamera,
+                                onClick = onScreenshot,
+                            )
+                            // [T07] 画中画入口
+                            PlayerActionChip(
+                                text = "画中画",
+                                icon = Icons.Filled.PictureInPictureAlt,
+                                onClick = onEnterPip,
+                            )
+                            // [T09] 章节入口：仅在当前视频有章节时显示
+                            if (state.chapters.isNotEmpty()) {
+                                PlayerActionChip(
+                                    text = "章节",
+                                    icon = Icons.Filled.FormatListNumbered,
+                                    onClick = { onOpenSheet(PlayerSheet.Chapters) },
                                 )
-                            },
-                        )
-                        // [T06] 播放模式循环切换按钮（单个循环 / 随机播放 / 顺序播放 / 列表循环）
-                        PanelActionChip(
-                            text = playbackMode.label,
-                            onClick = onCyclePlaybackMode,
-                            leadingIcon = {
-                                Icon(
-                                    playbackModeIcon(playbackMode),
-                                    contentDescription = playbackMode.label,
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
-                        PanelActionChip(
-                            text = "跳片头尾",
-                            onClick = onOpenSkipMarkers,
-                            selected = skipMarkersActive,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.SkipNext,
-                                    contentDescription = "跳过片头和片尾",
-                                    tint = if (skipMarkersActive) Color.White else PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
-                        PanelActionChip(
-                            text = "截图",
-                            onClick = onScreenshot,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.PhotoCamera,
-                                    contentDescription = "截图",
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        // [T07] 画中画入口：从右上角移入进度条上方快捷栏，与其它功能一起排列
-                        PanelActionChip(
-                            text = "画中画",
-                            onClick = onEnterPip,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.PictureInPictureAlt,
-                                    contentDescription = "小窗播放（画中画）",
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        // [T09] 章节入口：仅在当前视频有章节时显示
-                        if (state.chapters.isNotEmpty()) {
-                            PanelActionChip(
-                                text = "章节",
-                                onClick = { onOpenSheet(PlayerSheet.Chapters) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.FormatListNumbered,
-                                        contentDescription = "章节",
-                                        tint = PanelChipUnselectedText,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                },
+                            }
+                        }
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // [T06] 播放列表入口
+                            PlayerActionChip(
+                                text = "播放列表",
+                                icon = Icons.Filled.QueueMusic,
+                                onClick = { onOpenSheet(PlayerSheet.Playlist) },
+                            )
+                            PlayerActionChip(
+                                text = "字幕",
+                                icon = Icons.Filled.Subtitles,
+                                onClick = { onOpenSheet(PlayerSheet.Subtitle) },
+                            )
+                            PlayerActionChip(
+                                text = "音轨",
+                                icon = Icons.Filled.Audiotrack,
+                                onClick = { onOpenSheet(PlayerSheet.Audio) },
+                            )
+                            PlayerActionChip(
+                                text = "旋转",
+                                icon = Icons.Filled.ScreenRotation,
+                                onClick = onRotate,
+                            )
+                            // [T07] 防误触锁屏
+                            PlayerActionChip(
+                                text = "防误触锁屏",
+                                icon = Icons.Filled.Lock,
+                                onClick = onToggleLock,
                             )
                         }
-                        // [T06] 播放列表入口
-                        PanelActionChip(
-                            text = "播放列表",
-                            onClick = { onOpenSheet(PlayerSheet.Playlist) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.QueueMusic,
-                                    contentDescription = "播放列表",
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        PanelActionChip(
-                            text = "字幕",
-                            onClick = { onOpenSheet(PlayerSheet.Subtitle) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.Subtitles,
-                                    contentDescription = "字幕",
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        PanelActionChip(
-                            text = "音轨",
-                            onClick = { onOpenSheet(PlayerSheet.Audio) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.Audiotrack,
-                                    contentDescription = "音轨",
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        PanelActionChip(
-                            text = "旋转",
-                            onClick = onRotate,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.ScreenRotation,
-                                    contentDescription = "旋转屏幕",
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
-                        // [T07] 防误触锁屏
-                        PanelActionChip(
-                            text = "锁屏",
-                            onClick = onToggleLock,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.Lock,
-                                    contentDescription = "锁屏",
-                                    tint = PanelChipUnselectedText,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                        )
                     }
                 }
+                Spacer(Modifier.height(6.dp))
                 // [2026-12-28 P1] 进度条缩短并居中，避免横跨整屏
                 SeekBarRow(state = state, onSeek = { onSeek(it) })
                 // [2026-12-28 P1] 主控行：居中大号播放/暂停 + 放大上一集/下一集
@@ -2180,6 +2084,31 @@ private fun PlayerControls(
             }
         }
     }
+}
+
+/** [2026-12-28] 进度条上方操作按钮：52dp 描边胶囊 Chip + 22dp 图标。 */
+@Composable
+private fun PlayerActionChip(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+) {
+    PanelActionChip(
+        text = text,
+        onClick = onClick,
+        selected = selected,
+        modifier = modifier,
+        leadingIcon = {
+            Icon(
+                icon,
+                contentDescription = text,
+                tint = if (selected) Color.White else PanelChipUnselectedText,
+                modifier = Modifier.size(22.dp),
+            )
+        },
+    )
 }
 
 @Composable
@@ -2426,6 +2355,45 @@ private fun SpeedSheet(current: Double, onPick: (Double) -> Unit) {
                     selected = kotlin.math.abs(current - s) < 0.01,
                     onClick = { onPick(s) },
                     text = "${"%.2g".format(s)}×",
+                )
+            }
+        }
+    }
+}
+
+/**
+ * [2026-12-28] 播放模式选择面板：点击播放模式按钮后弹出，不再循环切换。
+ * 每个选项同时展示模式名称与行为说明，选择后立即保存并关闭面板。
+ */
+@Composable
+private fun PlaybackModeSheet(
+    current: PlaybackMode,
+    onPick: (PlaybackMode) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Text("播放模式", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "选择当前视频播放结束或切换下一集时使用的方式",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.72f),
+        )
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlaybackMode.entries.forEach { mode ->
+                val description = when (mode) {
+                    PlaybackMode.SINGLE_LOOP -> "当前视频循环播放"
+                    PlaybackMode.SHUFFLE -> "随机切换到其它视频"
+                    PlaybackMode.SEQUENTIAL -> "按顺序播放，播完停止"
+                    PlaybackMode.LIST_LOOP -> "列表播完后从头循环"
+                }
+                PanelFilterChip(
+                    selected = mode == current,
+                    onClick = { onPick(mode) },
+                    text = "${mode.label} · $description",
+                    modifier = Modifier.fillMaxWidth(),
+                    height = PanelToolbarChipHeight,
+                    fontSize = PanelToolbarChipFontSize,
                 )
             }
         }
@@ -2727,14 +2695,34 @@ private fun MoreSheet(
             )
         }
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TextButton(onClick = onSetAbA) { Text("设 A", color = Color.White) }
-            TextButton(onClick = onSetAbB) { Text("设 B", color = Color.White) }
-            TextButton(onClick = onClearAb) { Text("清除 AB", color = Color.White) }
-            TextButton(onClick = onFramePrev) { Text("上一帧", color = Color.White) }
-            TextButton(onClick = onFrameNext) { Text("下一帧", color = Color.White) }
+            PanelFilterChip(
+                selected = state.abLoopA != null,
+                onClick = onSetAbA,
+                text = "设 A",
+            )
+            PanelFilterChip(
+                selected = state.abLoopB != null,
+                onClick = onSetAbB,
+                text = "设 B",
+            )
+            PanelFilterChip(
+                selected = false,
+                onClick = onClearAb,
+                text = "清除 AB",
+            )
+            PanelFilterChip(
+                selected = false,
+                onClick = onFramePrev,
+                text = "上一帧",
+            )
+            PanelFilterChip(
+                selected = false,
+                onClick = onFrameNext,
+                text = "下一帧",
+            )
         }
 
         Spacer(Modifier.height(16.dp))

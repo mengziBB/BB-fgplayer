@@ -17,6 +17,9 @@ import androidx.compose.ui.unit.sp
 
 internal val PanelToolbarChipHeight = 52.dp
 internal val PanelToolbarChipFontSize = 15.sp
+// 顶部插帧选项不常点击，使用更紧凑的尺寸，避免喧宾夺主
+internal val PanelTopChipHeight = 40.dp
+internal val PanelTopChipFontSize = 13.sp
 
 internal val PanelChipSelectedContainer = Color(0xFF00A896)
 internal val PanelChipSelectedBorder = Color(0xFF66FFF2)

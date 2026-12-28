@@ -1,6 +1,6 @@
 # BB-fgplayer 功能扩展 TODO 进度
 
-> 工作区：`BB-fgplayer`（BB-fgplayer v1.2.0 / `com.bbfg.player`）
+> 工作区：`BB-fgplayer`（BB-fgplayer v1.2.1 / `com.bbfg.player`）
 > 规则：每完成 1 个小任务立即更新本文件；文本统一 UTF-8（无 BOM）。
 
 - [x] T01 修复播放页侧边面板黑底黑字（PlayerSidePanel + Speed/Subtitle/Audio/More/TrackRow/InfoLine 白字）
@@ -82,3 +82,16 @@
   - 备注：进度条上方操作按钮 FlowRow 使用 `widthIn(max = 980.dp).fillMaxWidth()` 限制在 980dp 内居中，水平/垂直间距 8dp；即使宽屏也自然分成两行，不再挤成一行小按钮。
 - [x] 验证与构建（统一 Chip 风格改动）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，75,976,523 字节（72.46 MB），SHA-256 `3391C8F9DFB6EB517DB4AE6EC2EBE5ACACC89D4ABFAC1C1DEC7C0B2A35E2E221`；已复制到桌面 `BB-fgplayer_1.2.0_vc11_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+## 2026-12-28 v1.2.1（versionCode 12）发布前收尾
+
+- [x] 版本号与文档更新
+  - 备注：`app/build.gradle.kts` 升至 `versionName = 1.2.1`、`versionCode = 12`；`README.md` 顶部更新摘要与 Release 下载指引改为 v1.2.1 / `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk`，覆盖画面比例与插帧、跳过片头片尾、播放器 UI、媒体库/播放列表/历史等本轮全部改动；历史版本说明保留。
+- [x] 播放页 UI 细节调整
+  - 备注：顶部插帧选项缩小为 `PanelTopChipHeight = 40.dp` / `PanelTopChipFontSize = 13.sp`；进度条上方操作按钮放入带底色（`0xFF10282A` 86%）与描边的圆角面板并固定均衡拆成两行（第一行 6/5 个，第二行 5 个），「锁屏」文案改为「防误触锁屏」；`PlaybackModeSheet` 弹出选项面板取代循环切换；`MoreSheet` 的设 A/设 B/清除 AB/上一帧/下一帧改用 `PanelFilterChip`；UI 自动隐藏改为播放中 5 秒、暂停时 10 秒；移除「继续播放」`resumePrompt` 提示条；切集关闭侧边面板、跳过片头面板仅手动入口打开。
+- [x] 截图「截图超时」修复
+  - 备注：`MpvController.screenshot` 对 `hwdec-current` 为零拷贝 `mediacodec`（非 `-copy`）直接 `PixelCopy` 抓取当前显示 Surface 并编码 PNG 保存相册；软解/copy 模式优先 mpv `screenshot-to-file`（超时 2 秒），失败/超时自动回退 `PixelCopy`；补充 `[screenshot]` 诊断日志与错误码提示，复用原 `saveScreenshotToGallery`。
+- [x] 媒体库 / 播放列表 / 历史优化
+  - 备注：`MediaEntry` 新增 `localPath`；`LocalRepository` 补查 `DATA/RELATIVE_PATH/BUCKET_DISPLAY_NAME` 与 SAF `documentId` 解析完整目录地址，新增 `findFolderNameForVideo()`；`LibraryScreen` 缩略图模式下文件夹改为紧凑小图标（40dp 底框 + 22dp 图标）并去掉「文件夹」文字，列表模式在名称下方显示「目录：完整路径」，顶部新增多选（全选/取消全选/批量加入播放列表/退出），彻底移除长按删除本地文件与删除确认弹窗；`PlaylistScreen` 新增多选批量移出并保留单项移出；`HistoryScreen` 在视频名下方显示「目录：完整路径」，长路径完整换行不截断。
+- [x] 发布前验证与构建
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,209,195 字节（72.68 MB），SHA-256 `80C549EA98AAAB8A22794C47DAE98D240E49D904114377F190DEA75669F66F74`；已复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

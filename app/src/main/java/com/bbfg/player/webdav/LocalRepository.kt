@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.LruCache
@@ -32,7 +33,68 @@ object LocalRepository {
         var count: Int,
         var totalSize: Long,
         var latestModified: Long,
+        var path: String = "",
     )
+
+    private fun resolveFullDirectoryPath(
+        data: String?,
+        relativePath: String?,
+        fallbackName: String? = null,
+    ): String {
+        val fromData = data
+            ?.trim()
+            ?.trimEnd('/')
+            ?.substringBeforeLast('/', "")
+            ?.takeIf { it.isNotBlank() }
+        if (fromData != null) return fromData
+
+        val rel = relativePath?.trim()?.trim('/')?.takeIf { it.isNotBlank() }
+        if (rel != null) {
+            val base = runCatching { Environment.getExternalStorageDirectory().absolutePath }
+                .getOrNull()
+                ?.trimEnd('/')
+                .orEmpty()
+            return if (base.isNotBlank()) "$base/$rel" else rel
+        }
+
+        return fallbackName?.trim().orEmpty()
+    }
+
+    private fun resolveSafDirectoryPath(docId: String, isDirectory: Boolean): String {
+        if (docId.isBlank()) return ""
+        val volume = docId.substringBefore(':', "")
+        val relRaw = docId.substringAfter(':', docId).trim('/')
+        val relDir = if (isDirectory) {
+            relRaw
+        } else {
+            relRaw.substringBeforeLast('/', "")
+        }
+        val base = when {
+            volume.equals("primary", ignoreCase = true) ->
+                runCatching { Environment.getExternalStorageDirectory().absolutePath }
+                    .getOrDefault("/storage/emulated/0")
+                    .trimEnd('/')
+            volume.isNotBlank() -> "/storage/$volume"
+            else -> ""
+        }
+        return when {
+            base.isNotBlank() && relDir.isNotBlank() -> "$base/$relDir"
+            base.isNotBlank() -> base
+            else -> relDir
+        }
+    }
+
+    private fun videoProjectionWithPath(includeDuration: Boolean): Array<String> = buildList {
+        add(MediaStore.Video.Media._ID)
+        add(MediaStore.Video.Media.DISPLAY_NAME)
+        add(MediaStore.Video.Media.SIZE)
+        add(MediaStore.Video.Media.DATE_MODIFIED)
+        if (includeDuration) add(MediaStore.Video.Media.DURATION)
+        add(MediaStore.Video.Media.DATA)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(MediaStore.Video.Media.RELATIVE_PATH)
+        }
+    }.toTypedArray()
 
     suspend fun scanDeviceVideosByUrl(context: Context, url: String): List<MediaEntry> =
         when {
@@ -46,12 +108,16 @@ object LocalRepository {
     suspend fun listDeviceVideoFolders(context: Context): List<MediaEntry> =
         withContext(Dispatchers.IO) {
             val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(
-                MediaStore.Video.Media.BUCKET_ID,
-                MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
-                MediaStore.Video.Media.SIZE,
-                MediaStore.Video.Media.DATE_MODIFIED,
-            )
+            val projection = buildList {
+                add(MediaStore.Video.Media.BUCKET_ID)
+                add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                add(MediaStore.Video.Media.SIZE)
+                add(MediaStore.Video.Media.DATE_MODIFIED)
+                add(MediaStore.Video.Media.DATA)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(MediaStore.Video.Media.RELATIVE_PATH)
+                }
+            }.toTypedArray()
             val buckets = LinkedHashMap<String, BucketAgg>()
             context.contentResolver.query(
                 collection,
@@ -64,6 +130,12 @@ object LocalRepository {
                 val bucketNameIdx = c.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
                 val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+                val dataIdx = c.getColumnIndex(MediaStore.Video.Media.DATA)
+                val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    c.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                } else {
+                    -1
+                }
                 while (c.moveToNext()) {
                     val bucketId = if (bucketIdIdx >= 0) {
                         c.getString(bucketIdIdx).orEmpty().ifBlank { "unknown" }
@@ -77,14 +149,20 @@ object LocalRepository {
                     }
                     val size = c.getLong(sizeIdx)
                     val modified = c.getLong(modIdx) * 1000L
+                    val data = if (dataIdx >= 0 && !c.isNull(dataIdx)) c.getString(dataIdx) else null
+                    val rel = if (relIdx >= 0 && !c.isNull(relIdx)) c.getString(relIdx) else null
+                    val dirPath = resolveFullDirectoryPath(data, rel, bucketName)
                     val existing = buckets[bucketId]
                     if (existing == null) {
-                        buckets[bucketId] = BucketAgg(bucketId, bucketName, 1, size, modified)
+                        buckets[bucketId] = BucketAgg(bucketId, bucketName, 1, size, modified, dirPath)
                     } else {
                         existing.count++
                         existing.totalSize += size
                         if (modified > existing.latestModified) {
                             existing.latestModified = modified
+                        }
+                        if (existing.path.isBlank() && dirPath.isNotBlank()) {
+                            existing.path = dirPath
                         }
                     }
                 }
@@ -96,6 +174,7 @@ object LocalRepository {
                     isDirectory = true,
                     size = b.totalSize,
                     lastModified = b.latestModified.toString(),
+                    localPath = b.path,
                 )
             }
         }
@@ -104,13 +183,7 @@ object LocalRepository {
     suspend fun listDeviceVideosInBucket(context: Context, bucketId: String): List<MediaEntry> =
         withContext(Dispatchers.IO) {
             val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(
-                MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.DISPLAY_NAME,
-                MediaStore.Video.Media.SIZE,
-                MediaStore.Video.Media.DATE_MODIFIED,
-                MediaStore.Video.Media.DURATION,
-            )
+            val projection = videoProjectionWithPath(includeDuration = true)
             val selection = "${MediaStore.Video.Media.BUCKET_ID} = ?"
             val selectionArgs = arrayOf(bucketId)
             val out = ArrayList<MediaEntry>()
@@ -126,12 +199,21 @@ object LocalRepository {
                 val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val durIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
+                val dataIdx = c.getColumnIndex(MediaStore.Video.Media.DATA)
+                val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    c.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                } else {
+                    -1
+                }
                 while (c.moveToNext()) {
                     val id = c.getLong(idIdx)
                     val name = c.getString(nameIdx) ?: "video_$id"
                     val size = c.getLong(sizeIdx)
                     val modified = c.getLong(modIdx) * 1000L
                     val duration = if (durIdx >= 0 && !c.isNull(durIdx)) c.getLong(durIdx) else 0L
+                    val data = if (dataIdx >= 0 && !c.isNull(dataIdx)) c.getString(dataIdx) else null
+                    val rel = if (relIdx >= 0 && !c.isNull(relIdx)) c.getString(relIdx) else null
+                    val dirPath = resolveFullDirectoryPath(data, rel)
                     val contentUri = ContentUris.withAppendedId(collection, id)
                     out.add(
                         MediaEntry(
@@ -141,6 +223,7 @@ object LocalRepository {
                             size = size,
                             lastModified = modified.toString(),
                             durationMs = duration,
+                            localPath = dirPath,
                         ),
                     )
                 }
@@ -164,6 +247,70 @@ object LocalRepository {
                     if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
                 }
             }.getOrNull()
+        }
+
+    // [2026-12-28] 解析视频所在完整设备目录地址，用于媒体库列表模式与播放历史页显示
+    suspend fun findFolderNameForVideo(context: Context, videoUrl: String): String? =
+        withContext(Dispatchers.IO) {
+            if (videoUrl.isBlank()) return@withContext null
+            when {
+                videoUrl.startsWith("content://") -> {
+                    val uri = runCatching { Uri.parse(videoUrl) }.getOrNull()
+                        ?: return@withContext null
+                    // 优先查 MediaStore 的 DATA / RELATIVE_PATH / BUCKET_DISPLAY_NAME
+                    val proj = buildList {
+                        add(MediaStore.Video.Media.DATA)
+                        add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            add(MediaStore.Video.Media.RELATIVE_PATH)
+                        }
+                    }.toTypedArray()
+                    val mediaStorePath = runCatching {
+                        context.contentResolver.query(uri, proj, null, null, null)?.use { c ->
+                            if (!c.moveToFirst()) return@use null
+                            val dataIdx = c.getColumnIndex(MediaStore.Video.Media.DATA)
+                            val bucketIdx = c.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                            val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                c.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                            } else {
+                                -1
+                            }
+                            val data = if (dataIdx >= 0 && !c.isNull(dataIdx)) c.getString(dataIdx) else null
+                            val rel = if (relIdx >= 0 && !c.isNull(relIdx)) c.getString(relIdx) else null
+                            val bucket = if (bucketIdx >= 0 && !c.isNull(bucketIdx)) c.getString(bucketIdx) else null
+                            resolveFullDirectoryPath(data, rel, bucket).takeIf { it.isNotBlank() }
+                        }
+                    }.getOrNull()
+                    if (!mediaStorePath.isNullOrBlank()) return@withContext mediaStorePath
+                    // 回退到 SAF documentId 解析完整设备目录地址
+                    runCatching {
+                        val docId = DocumentsContract.getDocumentId(uri)
+                        resolveSafDirectoryPath(docId, isDirectory = false).takeIf { it.isNotBlank() }
+                    }.getOrNull()
+                }
+                videoUrl.startsWith("file://") -> {
+                    runCatching {
+                        val path = Uri.parse(videoUrl).path ?: return@runCatching null
+                        path.trimEnd('/').substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                    }.getOrNull()
+                }
+                videoUrl.startsWith("http://") || videoUrl.startsWith("https://") -> {
+                    runCatching {
+                        val parsed = Uri.parse(videoUrl)
+                        val path = parsed.path ?: return@runCatching null
+                        val parent = path.trimEnd('/').substringBeforeLast('/', "")
+                        val decoded = Uri.decode(parent)
+                        val scheme = parsed.scheme.orEmpty()
+                        val authority = parsed.authority.orEmpty()
+                        if (scheme.isNotBlank() && authority.isNotBlank()) {
+                            "$scheme://$authority$decoded"
+                        } else {
+                            decoded.takeIf { it.isNotBlank() }
+                        }
+                    }.getOrNull()
+                }
+                else -> null
+            }
         }
 
     // [PATCH-07] 异步加载视频缩略图（带内存 LruCache）
@@ -195,13 +342,7 @@ object LocalRepository {
     suspend fun scanDeviceVideos(context: Context): List<MediaEntry> =
         withContext(Dispatchers.IO) {
             val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(
-                MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.DISPLAY_NAME,
-                MediaStore.Video.Media.SIZE,
-                MediaStore.Video.Media.DATE_MODIFIED,
-                MediaStore.Video.Media.DURATION,
-            )
+            val projection = videoProjectionWithPath(includeDuration = true)
             val out = ArrayList<MediaEntry>()
             context.contentResolver.query(
                 collection,
@@ -215,12 +356,21 @@ object LocalRepository {
                 val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val durIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
+                val dataIdx = c.getColumnIndex(MediaStore.Video.Media.DATA)
+                val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    c.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                } else {
+                    -1
+                }
                 while (c.moveToNext()) {
                     val id = c.getLong(idIdx)
                     val name = c.getString(nameIdx) ?: "video_$id"
                     val size = c.getLong(sizeIdx)
                     val modified = c.getLong(modIdx) * 1000L
                     val duration = if (durIdx >= 0 && !c.isNull(durIdx)) c.getLong(durIdx) else 0L
+                    val data = if (dataIdx >= 0 && !c.isNull(dataIdx)) c.getString(dataIdx) else null
+                    val rel = if (relIdx >= 0 && !c.isNull(relIdx)) c.getString(relIdx) else null
+                    val dirPath = resolveFullDirectoryPath(data, rel)
                     val contentUri = ContentUris.withAppendedId(collection, id)
                     out.add(
                         MediaEntry(
@@ -230,6 +380,7 @@ object LocalRepository {
                             size = size,
                             lastModified = modified.toString(),
                             durationMs = duration,
+                            localPath = dirPath,
                         ),
                     )
                 }
@@ -265,12 +416,14 @@ object LocalRepository {
                     val mime = c.getString(mimeIdx) ?: ""
                     val size = c.getLong(sizeIdx)
                     val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                    val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
                     out.add(
                         MediaEntry(
                             name = name,
                             url = childUri.toString(),
-                            isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR,
+                            isDirectory = isDir,
                             size = size,
+                            localPath = resolveSafDirectoryPath(id, isDirectory = isDir),
                         ),
                     )
                 }
