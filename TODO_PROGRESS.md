@@ -139,3 +139,12 @@
   - 备注：`AndroidManifest.xml` 新增 `REQUEST_INSTALL_PACKAGES` 权限与 `androidx.core.content.FileProvider`（仅暴露 `cacheDir/updates/`）；新增 `res/xml/file_paths.xml`；`AppRoot` 启动后台静默检查 + 挂载更新弹窗 + 生命周期回调解处理授权返回；`SettingsScreen` 新增「更新」卡片：显示当前 `BuildConfig.VERSION_NAME/VERSION_CODE`、手动「检查更新」按钮（检查中状态）、已跳过版本及「取消跳过」；「关于」版本文案改为从 `BuildConfig` 读取（修正原来硬编码 1.1.0）；`README.md` 同步并提示覆盖安装需固定签名。
 - [x] 验证与构建（应用内更新）
   - 备注：已用代理访问 GitHub API 确认真实返回包含 `tag_name=v1.2.0`、`assets[].digest=sha256:...`，与解析/校验逻辑一致；`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，77,813,990 字节（74.21 MB），SHA-256 `026EDCF2D8B138CEC6CC5E051BDA53FBF235A188EE53C3710E2DADE1FF3B7C91`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+#### 2026-12-28 修复：检查更新遇到 GitHub API 403 限流
+
+- [x] API 403/429 自动回退到 GitHub Releases 网页（不消耗 API 配额）
+  - 备注：真机手动检查触发 `GitHub API 请求过于频繁（HTTP 403）`（VPN/共享出口 IP 未认证 API 60 次/小时耗尽）。`AppUpdater.fetchLatestRelease(context)` 改为 API 优先、失败自动回退：① `GET https://github.com/mengziBB/BB-fgplayer/releases/latest` 跟随重定向取 tag；② `GET /releases.atom` 取对应条目标题与更新说明（`Html.fromHtml` 转纯文本，失败用占位说明）；③ `GET /releases/expanded_assets/<tag>` 解析 APK 链接、文件名与页面上的 `sha256:` 摘要，仍可做完整性校验；解析失败才抛错，错误信息合并 API 与网页回退原因。
+  - 备注：API 返回 403/429 时按 `X-RateLimit-Reset`（至少 5 分钟、默认 30 分钟）记录 `api_blocked_until_ms`，冷却期内直接走网页回退，避免每次重复撞限流。
+  - 备注：已用代理实测 `releases/latest` 重定向至 `/releases/tag/v1.2.0`、`expanded_assets/v1.2.0` 含 APK 链接与 `sha256:dbefb53c...`、`releases.atom` 可读取标题与说明，正则解析结果一致。
+- [x] 验证与构建（403 回退修复）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,244,734 字节（72.71 MB），SHA-256 `9BDC20C5B1E92CCF8C4A61231553B7E5C9A7A5B7377D5DA7EAFAF26294F060D0`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK。

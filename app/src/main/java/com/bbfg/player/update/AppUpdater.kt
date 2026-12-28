@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Html
 import androidx.core.content.FileProvider
 import com.bbfg.player.BuildConfig
 import com.bbfg.player.util.DiagLog
@@ -30,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.URLDecoder
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Locale
@@ -76,8 +78,11 @@ object AppUpdater {
     private const val PREFS = "app_updater"
     private const val KEY_LAST_CHECK = "last_check_ms"
     private const val KEY_SKIPPED_VERSION = "skipped_version"
+    private const val KEY_API_BLOCKED_UNTIL = "api_blocked_until_ms"
     private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
     private const val MAX_NOTES_CHARS = 4000
+    private const val WEB_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; BB-fgplayer) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -161,7 +166,7 @@ object AppUpdater {
         prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
         if (manual) _state.value = UpdateUiState.Checking
         checkJob = scope.launch {
-            val outcome = runCatching { fetchLatestRelease() }
+            val outcome = runCatching { fetchLatestRelease(app) }
             withContext(Dispatchers.Main.immediate) {
                 outcome.onSuccess { info ->
                     if (info == null || !isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)) {
@@ -196,7 +201,34 @@ object AppUpdater {
         }
     }
 
-    private fun fetchLatestRelease(): UpdateInfo? {
+    private fun fetchLatestRelease(context: Context): UpdateInfo? {
+        val app = context.applicationContext
+        val now = System.currentTimeMillis()
+        val blockedUntil = prefs(app).getLong(KEY_API_BLOCKED_UNTIL, 0L)
+        val apiUsable = blockedUntil <= now
+        val apiOutcome: Result<UpdateInfo?> = if (apiUsable) {
+            runCatching { fetchViaApi(app) }
+        } else {
+            Result.failure(IOException("GitHub API 冷却中"))
+        }
+        if (apiOutcome.isSuccess) return apiOutcome.getOrNull()
+        val apiErr = apiOutcome.exceptionOrNull()
+        DiagLog.log("update", "GitHub API 检查失败，尝试 Releases 网页回退: ${apiErr?.message}")
+        return try {
+            val info = fetchViaWeb()
+            DiagLog.log("update", "Releases 网页回退成功: v${info.versionName} · ${info.apkName}")
+            info
+        } catch (webErr: Throwable) {
+            DiagLog.log("update", "Releases 网页回退失败: ${webErr.message}")
+            if (!apiUsable) throw webErr
+            throw IOException(
+                "${apiErr?.message ?: "GitHub API 不可用"}；网页回退失败：${webErr.message ?: "未知错误"}",
+            )
+        }
+    }
+
+    /** 官方 JSON API（未认证限流 60 次/小时/IP）。403/429 时记录冷却时间并改走网页回退。 */
+    private fun fetchViaApi(context: Context): UpdateInfo? {
         val request = Request.Builder()
             .url(API_URL)
             .header("Accept", "application/vnd.github+json")
@@ -204,6 +236,16 @@ object AppUpdater {
             .header("X-GitHub-Api-Version", "2022-11-28")
             .build()
         apiClient.newCall(request).execute().use { resp ->
+            if (resp.code == 403 || resp.code == 429) {
+                val resetSec = resp.header("X-RateLimit-Reset")?.toLongOrNull()
+                val until = when {
+                    resetSec != null && resetSec > 0L -> resetSec * 1000L
+                    else -> System.currentTimeMillis() + 30L * 60L * 1000L
+                }
+                prefs(context).edit()
+                    .putLong(KEY_API_BLOCKED_UNTIL, maxOf(until, System.currentTimeMillis() + 5L * 60L * 1000L))
+                    .apply()
+            }
             if (!resp.isSuccessful) {
                 throw IOException(
                     when (resp.code) {
@@ -262,6 +304,145 @@ object AppUpdater {
             )
         }
     }
+
+    /**
+     * 网页回退（不消耗 GitHub API 配额）：
+     * 1. /releases/latest 重定向拿 tag；
+     * 2. /releases.atom 取更新说明（失败则使用占位说明）；
+     * 3. /releases/expanded_assets/<tag> 取 APK 文件名、下载地址与 sha256 摘要。
+     */
+    private fun fetchViaWeb(): UpdateInfo {
+        val latestReq = Request.Builder()
+            .url("https://github.com/mengziBB/BB-fgplayer/releases/latest")
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
+        val tag = apiClient.newCall(latestReq).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            val finalUrl = resp.request.url.toString()
+            val rawTag = finalUrl
+                .substringAfter("/releases/tag/", "")
+                .substringBefore("?")
+                .substringBefore("#")
+                .trim()
+            if (rawTag.isBlank()) throw IOException("无法解析最新发布版本标签")
+            URLDecoder.decode(rawTag, "UTF-8")
+        }
+        val version = normalizeVersion(tag)
+        if (version.isBlank()) throw IOException("发布版本号无法解析（$tag）")
+        val htmlUrl = "https://github.com/mengziBB/BB-fgplayer/releases/tag/$tag"
+
+        val atom = runCatching {
+            httpGetText(
+                "https://github.com/mengziBB/BB-fgplayer/releases.atom",
+                "application/atom+xml,application/xml",
+            )
+        }.onFailure { DiagLog.log("update", "读取 releases.atom 失败: ${it.message}") }.getOrNull()
+        val atomEntry = atom?.let { extractAtomEntry(it, tag) }
+        val releaseName = atomEntry?.first?.takeIf { it.isNotBlank() } ?: "v$version"
+        val releaseNotes = atomEntry?.second?.takeIf { it.isNotBlank() }
+            ?.take(MAX_NOTES_CHARS)
+            ?: "请前往 GitHub Release 页面查看更新说明。"
+        val publishedAt = atomEntry?.third.orEmpty()
+
+        val assetsHtml = httpGetText(
+            "https://github.com/mengziBB/BB-fgplayer/releases/expanded_assets/${Uri.encode(tag)}",
+            "text/html",
+        )
+        val assets = parseWebAssets(assetsHtml)
+        if (assets.isEmpty()) throw IOException("该版本没有提供 APK 安装包附件")
+        val chosen = assets.maxByOrNull { it.score }!!
+        return UpdateInfo(
+            tagName = tag,
+            versionName = version,
+            releaseName = releaseName,
+            releaseNotes = releaseNotes,
+            htmlUrl = htmlUrl,
+            publishedAt = publishedAt,
+            apkName = chosen.name,
+            apkUrl = chosen.url,
+            apkSize = 0L,
+            sha256 = chosen.digest,
+        )
+    }
+
+    private fun httpGetText(url: String, accept: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Accept", accept)
+            .build()
+        apiClient.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            return resp.body?.string().orEmpty()
+        }
+    }
+
+    private data class WebAsset(
+        val name: String,
+        val url: String,
+        val digest: String?,
+        val score: Int,
+    )
+
+    private fun parseWebAssets(html: String): List<WebAsset> {
+        val linkRegex = Regex("href=\"([^\"]*?/releases/download/[^\"]*?\\.apk[^\"]*)\"")
+        val matches = linkRegex.findAll(html).toList()
+        val out = ArrayList<WebAsset>()
+        matches.forEachIndexed { index, m ->
+            val href = m.groupValues[1].replace("&amp;", "&")
+            val cleanHref = href.substringBefore("?").substringBefore("#")
+            val name = runCatching {
+                URLDecoder.decode(cleanHref.substringAfterLast('/'), "UTF-8")
+            }.getOrDefault(cleanHref.substringAfterLast('/'))
+            val segmentStart = m.range.last
+            val segmentEnd = matches.getOrNull(index + 1)?.range?.first
+                ?: minOf(html.length, segmentStart + 4000)
+            val segment = html.substring(segmentStart, segmentEnd.coerceAtLeast(segmentStart))
+            val digest = Regex("sha256:([0-9a-fA-F]{64})")
+                .find(segment)?.groupValues?.get(1)?.lowercase(Locale.US)
+            val fullUrl = if (cleanHref.startsWith("http")) cleanHref else "https://github.com$cleanHref"
+            var score = 1
+            if (name.contains("arm64-v8a", ignoreCase = true)) score += 4
+            if (name.contains("release", ignoreCase = true)) score += 1
+            out.add(WebAsset(name = name, url = fullUrl, digest = digest, score = score))
+        }
+        return out.distinctBy { it.url }
+    }
+
+    /** 从 releases.atom 中匹配 tag 对应条目，返回（标题、纯文本说明、更新时间）。 */
+    private fun extractAtomEntry(xml: String, tag: String): Triple<String, String, String>? {
+        val entryRegex = Regex("<entry>([\\s\\S]*?)</entry>")
+        val escapedTag = Regex.escape(tag)
+        val target = entryRegex.findAll(xml)
+            .map { it.groupValues[1] }
+            .firstOrNull { it.contains("/releases/tag/$escapedTag") }
+            ?: return null
+        val title = Regex("<title>([\\s\\S]*?)</title>").find(target)
+            ?.groupValues?.get(1)
+            ?.let { decodeXmlText(it) }
+            .orEmpty()
+        val contentRaw = Regex("<content[^>]*>([\\s\\S]*?)</content>").find(target)
+            ?.groupValues?.get(1)
+            .orEmpty()
+        val html = decodeXmlText(contentRaw)
+        val notes = runCatching {
+            Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
+        }.getOrNull()?.trim().orEmpty()
+        val updated = Regex("<updated>([^<]*)</updated>").find(target)?.groupValues?.get(1).orEmpty()
+        return Triple(title, notes, updated)
+    }
+
+    private fun decodeXmlText(raw: String): String = raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&#34;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+
 
     // ---------------- 下载 ----------------
 
