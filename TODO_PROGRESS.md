@@ -1,6 +1,6 @@
 # BB-fgplayer 功能扩展 TODO 进度
 
-> 工作区：`MPV-FXFG-Standalone`（BB-fgplayer v1.1.0 / `com.bbfg.player`）
+> 工作区：`BB-fgplayer`（BB-fgplayer v1.2.0 / `com.bbfg.player`）
 > 规则：每完成 1 个小任务立即更新本文件；文本统一 UTF-8（无 BOM）。
 
 - [x] T01 修复播放页侧边面板黑底黑字（PlayerSidePanel + Speed/Subtitle/Audio/More/TrackRow/InfoLine 白字）
@@ -24,3 +24,24 @@
 - [x] T10 外部 Intent 打开（系统播放器）+ 最终全量编译验收
   - 备注：Manifest 为 `MainActivity` 增加 `ACTION_VIEW` + `DEFAULT` + `BROWSABLE` + `mimeType="video/*"` intent-filter；`MainActivity` 维护 `externalRequest` 状态，`onCreate`（仅 `savedInstanceState == null`）/`onNewIntent` 解析 `intent.data`（优先 `OpenableColumns.DISPLAY_NAME`，否则 `lastPathSegment`，兜底「外部视频」）；`AppRoot` 新增 `externalRequest/onExternalRequestConsumed`，`LaunchedEffect(externalRequest)` 赋值 `player` 并清空，避免旋转重复起播。最终 `assembleDebug` 零错误通过。
 - [x] 补充：PlayerScreen UI 自动隐藏延时 3s → 5s（含解锁按钮 5s，解锁按钮 5 秒自动隐藏）
+
+## 2026-12-28 插帧 P1 优化 + 跳过片头片尾重构
+
+- [x] A1 默认光流分辨率改为全分辨率
+  - 备注：`FrameGenConfig.halfFlow` 默认 `false`；`SettingsStore.frameGen()` 读取 `KEY_FG_FLOW` 默认值 `1f`，已有用户保存值保持不变。
+- [x] A2 captureSize 对齐视频真实分辨率/旋转并自动重建捕获器
+  - 备注：`MpvController.captureSize()` 优先使用 `videoWidth/videoHeight`（旋转 90/270 交换），无效时回退 `normalizeOrientation(displayW,H)`；长边上限 `min(屏幕长边, 1920)` 保持比例，最小 2，宽高向下偶数化；`video-params/rotate` 变化也会 `applyFrameGenOutput(force=false)`；`[lsfg] start/active` 日志补充 `video=WxH rot=R`。
+- [x] A3 温控降级可控并显示「温控降级中」
+  - 备注：`FrameGenConfig.thermalThrottleEnabled` 默认 `true`，新增 `SettingsStore` key `fg_thermal_throttle_enabled`，设置页与播放器插帧面板均可切换；关闭后不强制降级；开启时仅 `THERMAL_SEVERE` 或省电模式降级（性能着色器 + 半分辨率光流 + 2×），MODERATE 仅日志提示。`PlayerState.lsfgThermalThrottled` 在顶部 FXFG 状态（运行中时）与更多面板显示「温控降级中」/「温控降级」；导出/导入配置兼容该字段。
+- [x] A4 捕获丢帧诊断日志补充
+  - 备注：`[lsfg-cap]` 汇总追加 `mpvEstFrames=estimated-frame-count`、`mpvDropped`（解码丢帧）、`mpvVoDropped`（渲染丢帧）；保持 RGBA_8888、maxImages=5、usage=0x303 不变。
+- [x] B1 跳过片头/片尾入口调整
+  - 备注：`MoreSheet` 中原「片头跳过」整段 UI 与 `skipIntroSec/onSkipIntro*/onSkipIntroAdjust/onSkipIntroReset` 参数全部移除；`PlayerControls` 在播放模式按钮旁新增独立「跳片头尾」按钮（`Icons.Filled.SkipNext` + 文本），任一开关开启时按钮以主题色 + 粗体高亮，点击打开 `PlayerSheet.SkipMarkers` 面板。
+- [x] B2 跳过配置持久化（默认关闭、片头/片尾独立）
+  - 备注：`SettingsStore` 新增 `skip_intro_enabled`（默认 false）、`skip_outro_enabled`（默认 false）、`skip_outro_sec`（默认 90，0..600）；`skip_intro_sec` 保留原 key，默认 85，范围改为 0..600；旧版升级后片头/片尾均保持关闭。
+- [x] B3 跳过设置面板 + 拖动预览图
+  - 备注：新增 `ui/SkipMarkerPanel.kt`（由 `PlayerSidePanel` 提供固定深色半透明底 + 白字）：两个独立 Switch、编辑模式 Chip（设置片头/设置片尾）、深色 Slider、清除全部（关闭）与完成；片头滑块 0..min(duration,600)，片尾滑块在已知时长时选择触发位置（范围最后 600 秒）并换算 `skipOutroSec=(duration-targetPos).coerceIn(0,600)`，未知时长时直接选择距结尾秒数；面板内实时显示 `距结尾 mm:ss / 触发位置 mm:ss`；「设为当前播放位置」辅助定位；开关/时长变化后短暂显示「✓ 已保存并实时生效」反馈。滑块上方预览卡片：本地 `file://`/`content://` 在 IO 线程用 `MediaMetadataRetriever.getFrameAtTime(timeUs, OPTION_CLOSEST_SYNC)` 抽帧，120ms 防抖、LruCache（12MB，缩到长边 384px），Fit + 暗底边框；网络流/失败/时长未知显示带时间标签的占位卡片；`DisposableEffect` 退出面板或切换视频时清空缓存，Retriever 在 `finally` 中 release。
+- [x] B4 自动跳过片头/片尾（每个视频每轮仅触发一次）
+  - 备注：`MpvController` 在 `FILE_LOADED` 将 `PlayerState.ready=true`、`load()` 重置为 false；`PlayerScreen` 以 `remember(activeRequest.url, state.ready)` 维护 `introSkipHandled/outroSkipHandled`。片头：仅当 `skipIntroEnabled && skipIntroSec>0 && duration>skipIntroSec+10 && position<skipIntroSec` 时 `seekTo(skipIntroSec)` 并提示「已跳过片头 mm:ss」。片尾：仅当 `skipOutroEnabled && skipOutroSec>0 && duration>skipOutroSec+10 && position>=duration-skipOutroSec-0.15` 时触发一次；若「定时关闭=播完本集」则标记后让本集自然结束；否则通过 `nextEntryForMode()`（SINGLE_LOOP/SHUFFLE/SEQUENTIAL 且 autoNextEnabled/LIST_LOOP）切下一集并提示「已跳过片尾，播放下一集」，无下一集时 `seekTo(duration)`+暂停并提示「已跳过片尾」；EOF 自然连播复用同一 `nextEntryForMode()`。
+- [x] C 全量编译验证
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，77,388,431 字节（73.80 MB），SHA-256 `B0494CAD4E0276DB0C675F6A7CFC9A237DA64768FAE1127B3F032C74AEBE105B`；已复制到桌面并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

@@ -33,7 +33,7 @@
 - 本仓库不含 `gradlew` / `gradle/wrapper`，构建时直接调用便携或本机 Gradle（见第 3 节）。
 
 ```text
-MPV-FXFG-Standalone/
+BB-fgplayer/
 ├── app/                                  # 主体 Android 工程（含 jniLibs/arm64-v8a/libfxfg-android.so 与 Anime4K 着色器）
 ├── build.gradle.kts, settings.gradle.kts, gradle.properties, LICENSE
 ├── docs/

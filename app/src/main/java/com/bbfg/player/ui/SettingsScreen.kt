@@ -1052,6 +1052,7 @@ private fun frameGenSummary(cfg: FrameGenConfig): String {
     if (cfg.wideMotion) parts += "宽域运动"
     if (cfg.gpuTiming) parts += "GPU 计时"
     if (cfg.bypass) parts += "直通"
+    if (!cfg.thermalThrottleEnabled) parts += "温控降级关闭"
     return "已启用 · " + parts.joinToString(" · ")
 }
 
@@ -1198,6 +1199,14 @@ private fun FrameGenSettingsContent(
                 checked = cfg.gpuTiming,
                 enabled = cfg.enabled,
                 onChange = { onChange(cfg.copy(gpuTiming = it)) },
+            )
+            Spacer(Modifier.height(10.dp))
+            SwitchRow(
+                title = "温控降级",
+                subtitle = "严重过热或省电模式时自动降为性能着色器 + 半分辨率光流并限制 2×；关闭后始终保持用户设置。",
+                checked = cfg.thermalThrottleEnabled,
+                enabled = cfg.enabled,
+                onChange = { onChange(cfg.copy(thermalThrottleEnabled = it)) },
             )
         }
 

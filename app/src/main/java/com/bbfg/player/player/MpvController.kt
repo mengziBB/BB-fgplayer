@@ -79,7 +79,7 @@ object MpvController {
     private var fgEnabled = false
     private var fgMultiplier = 2
     private var fgFillDisplay = true
-    private var fgHalfFlow = true
+    private var fgHalfFlow = false
     private var fgPerformance = false
     private var fgWideMotion = false
     private var fgGpuTiming = false
@@ -580,18 +580,37 @@ object MpvController {
     }
 
     private fun captureSize(): Pair<Int, Int> {
-        val (orientedW, orientedH) = normalizeOrientation(displayWidth, displayHeight)
-        var w = max(orientedW, 2)
-        var h = max(orientedH, 2)
+        val st = _state.value
+        val videoW = st.videoWidth
+        val videoH = st.videoHeight
+        val swapped = ((st.videoRotation % 180) + 180) % 180 != 0
+        var w: Int
+        var h: Int
+        if (videoW > 0 && videoH > 0) {
+            // Prefer the real video geometry so small sources are not upscaled
+            // and letterbox bars never enter the optical-flow capture.
+            w = if (swapped) videoH else videoW
+            h = if (swapped) videoW else videoH
+        } else {
+            val (orientedW, orientedH) = normalizeOrientation(displayWidth, displayHeight)
+            w = orientedW
+            h = orientedH
+        }
+        w = max(w, 2)
+        h = max(h, 2)
+        // Cap the long edge by the display's long edge (when known) and 1920,
+        // keeping the source aspect ratio.
+        val displayLong = max(displayWidth, displayHeight)
+        val longCap = if (displayLong > 0) minOf(displayLong, 1920) else 1920
         val longEdge = max(w, h)
-        if (longEdge > 1920) {
-            val scale = 1920f / longEdge
+        if (longEdge > longCap) {
+            val scale = longCap.toFloat() / longEdge
             w = (w * scale).roundToInt().coerceAtLeast(2)
             h = (h * scale).roundToInt().coerceAtLeast(2)
         }
         if (w % 2 != 0) w--
         if (h % 2 != 0) h--
-        return w to h
+        return max(w, 2) to max(h, 2)
     }
 
     private fun ensureThermalMonitor(ctx: Context) {
@@ -604,7 +623,11 @@ object MpvController {
             val listener = PowerManager.OnThermalStatusChangedListener { status ->
                 if (status == thermalStatus) return@OnThermalStatusChangedListener
                 thermalStatus = status
-                DiagLog.log("thermal", "status=$status")
+                DiagLog.log(
+                    "thermal",
+                    "status=$status throttleEnabled=${fgConfig.thermalThrottleEnabled} " +
+                        "downgrade=${fgConfig.thermalThrottleEnabled && status >= THERMAL_SEVERE}",
+                )
                 mainHandler.post {
                     if (fgEnabled) applyFrameGenOutput(force = false)
                 }
@@ -644,22 +667,21 @@ object MpvController {
         }
     }
 
+    /** Thermal/power-save downgrade applies only at SEVERE (or battery saver) and can be disabled. */
+    private fun thermalThrottleActive(): Boolean =
+        fgConfig.thermalThrottleEnabled && (thermalStatus >= THERMAL_SEVERE || powerSaveMode)
+
     private fun activeFgConfig(): FrameGenConfig {
-        val thermalDown = thermalStatus >= THERMAL_MODERATE
-        val multiplierDown = thermalStatus >= THERMAL_SEVERE || powerSaveMode
-        if (!thermalDown && !powerSaveMode) return fgConfig
-        var cfg = fgConfig
-        if (thermalDown || powerSaveMode) {
-            cfg = cfg.copy(
-                performanceMode = true,
-                halfFlow = true,
-                wideMotion = false,
-            )
-        }
-        if (multiplierDown) {
-            cfg = cfg.copy(multiplier = cfg.multiplier.coerceAtMost(2))
-        }
-        return cfg
+        if (!fgConfig.thermalThrottleEnabled) return fgConfig
+        if (!thermalThrottleActive()) return fgConfig
+        // MODERATE is informational only; SEVERE / power-save force the light
+        // path so thermal pressure cannot be mistaken for normal quality.
+        return fgConfig.copy(
+            performanceMode = true,
+            halfFlow = true,
+            wideMotion = false,
+            multiplier = fgConfig.multiplier.coerceAtMost(2),
+        )
     }
 
     private fun effectiveMultiplier(): Int {
@@ -697,6 +719,10 @@ object MpvController {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { applyFrameGenOutput(force) }
             return
+        }
+        val thermalThrottled = fgEnabled && thermalThrottleActive()
+        if (_state.value.lsfgThermalThrottled != thermalThrottled) {
+            _state.update { it.copy(lsfgThermalThrottled = thermalThrottled) }
         }
         val ctx = appContext ?: return
         if (displaySurface == null) return
@@ -803,14 +829,17 @@ object MpvController {
         lsfgMultiplier = multiplier
         lastStats = null
         lastStatsAt = 0L
+        val videoState = _state.value
         DiagLog.log(
             "lsfg",
             "start display=${displayWidth}x$displayHeight " +
+                "video=${videoState.videoWidth}x${videoState.videoHeight} rot=${videoState.videoRotation} " +
                 "capture=${captureW}x$captureH mult=${multiplier}x " +
                 "flow=${if (activeConfig.halfFlow) "half" else "full"} " +
                 "perf=${activeConfig.performanceMode} wide=${activeConfig.wideMotion} " +
                 "timing=$fgGpuTiming refresh=$deviceRefreshRate " +
-                "thermal=$thermalStatus powersave=$powerSaveMode",
+                "thermal=$thermalStatus powersave=$powerSaveMode " +
+                "thermalThrottle=${thermalThrottledText()}",
         )
         _state.update {
             it.copy(
@@ -1081,12 +1110,15 @@ object MpvController {
             )
         }
         val activeConfig = activeFgConfig()
+        val activeVideo = _state.value
         DiagLog.log(
             "lsfg",
-            "active capture=${captureW}x$captureH mult=${multiplier}x " +
+            "active video=${activeVideo.videoWidth}x${activeVideo.videoHeight} rot=${activeVideo.videoRotation} " +
+                "capture=${captureW}x$captureH mult=${multiplier}x " +
                 "flow=${if (activeConfig.halfFlow) "half" else "full"} " +
                 "perf=${activeConfig.performanceMode} wide=${activeConfig.wideMotion} " +
-                "timing=$fgGpuTiming thermal=$thermalStatus powersave=$powerSaveMode",
+                "timing=$fgGpuTiming thermal=$thermalStatus powersave=$powerSaveMode " +
+                "thermalThrottle=${thermalThrottledText()}",
         )
     }
 
@@ -1145,12 +1177,22 @@ object MpvController {
         return n == 1
     }
 
+    private fun thermalThrottledText(): String = when {
+        !fgConfig.thermalThrottleEnabled -> "disabled"
+        thermalThrottleActive() -> "ON(severe/powersave)"
+        thermalStatus >= THERMAL_MODERATE -> "moderate-info-only"
+        else -> "off"
+    }
+
     private fun logCapSummary(cb: Int, fmt: Int, w: Int, h: Int, ts: Long) {
+        val st = _state.value
         DiagLog.log(
             "lsfg-cap",
             "cb=$cb nullImg=${nullImgCount.get()} nullBuf=${nullBufCount.get()} " +
                 "pushOk=${pushOkCount.get()} pushErr=${pushErrCount.get()} " +
-                "fmt=$fmt size=${w}x${h} ts=$ts",
+                "fmt=$fmt size=${w}x${h} ts=$ts " +
+                "mpvEstFrames=${safeMpvProperty("estimated-frame-count")} " +
+                "mpvDropped=${st.droppedFrames} mpvVoDropped=${st.voDropFrames}",
         )
     }
 
@@ -1246,6 +1288,7 @@ object MpvController {
         }
         _state.update {
             it.copy(
+                ready = false,
                 playing = true,
                 title = title,
                 error = null,
@@ -1647,7 +1690,7 @@ object MpvController {
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                 DiagLog.log("event", "FILE_LOADED")
-                _state.update { it.copy(playing = true, error = null) }
+                _state.update { it.copy(ready = true, playing = true, error = null) }
                 refreshTracks()
                 refreshChapters()
                 addPendingSubtitles()
@@ -1828,6 +1871,7 @@ object MpvController {
             }
             "video-params/rotate" -> (value as? Long)?.let { v ->
                 _state.update { it.copy(videoRotation = v.toInt()) }
+                if (fgEnabled) applyFrameGenOutput(force = false)
             }
             "chapter" -> (value as? Long)?.let { v ->
                 _state.update { it.copy(currentChapter = v.toInt()) }

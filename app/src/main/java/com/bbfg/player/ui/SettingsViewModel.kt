@@ -368,6 +368,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                     put("wideMotion", fg.wideMotion)
                     put("gpuTiming", fg.gpuTiming)
                     put("bypass", fg.bypass)
+                    put("thermalThrottleEnabled", fg.thermalThrottleEnabled)
                 },
             )
             put("fpsOverlayEnabled", settings.fpsOverlayEnabled())
@@ -397,6 +398,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                     wideMotion = fg.optBoolean("wideMotion", cur.wideMotion),
                     gpuTiming = fg.optBoolean("gpuTiming", cur.gpuTiming),
                     bypass = fg.optBoolean("bypass", cur.bypass),
+                    thermalThrottleEnabled = fg.optBoolean(
+                        "thermalThrottleEnabled",
+                        cur.thermalThrottleEnabled,
+                    ),
                 ),
             )
         }

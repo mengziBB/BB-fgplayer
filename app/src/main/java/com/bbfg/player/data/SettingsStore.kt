@@ -267,11 +267,12 @@ class SettingsStore(context: Context) {
         enabled = prefs.getBoolean(KEY_FG_ENABLED, true),
         multiplier = prefs.getInt(KEY_FG_MULT, 2).coerceIn(2, 6),
         fillDisplay = prefs.getBoolean(KEY_FG_FILL, false),
-        halfFlow = prefs.getFloat(KEY_FG_FLOW, 0.5f) <= 0.5f,
+        halfFlow = prefs.getFloat(KEY_FG_FLOW, 1f) <= 0.5f,
         performanceMode = prefs.getBoolean(KEY_FG_PERF, false),
         wideMotion = prefs.getBoolean(KEY_FG_WIDE, false),
         gpuTiming = prefs.getBoolean(KEY_FG_GPU_TIMING, false),
         bypass = prefs.getBoolean(KEY_FG_BYPASS, false),
+        thermalThrottleEnabled = prefs.getBoolean(KEY_FG_THERMAL_THROTTLE, true),
     )
 
     fun saveFrameGen(cfg: FrameGenConfig) {
@@ -284,6 +285,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_FG_WIDE, cfg.wideMotion)
             .putBoolean(KEY_FG_GPU_TIMING, cfg.gpuTiming)
             .putBoolean(KEY_FG_BYPASS, cfg.bypass)
+            .putBoolean(KEY_FG_THERMAL_THROTTLE, cfg.thermalThrottleEnabled)
             .apply()
     }
 
@@ -636,9 +638,25 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_SUB_CODEPAGE, v.ifBlank { "auto" }).apply()
     }
 
-    fun skipIntroSec(): Int = prefs.getInt(KEY_SKIP_INTRO_SEC, 85).coerceIn(5, 300)
+    // 跳过片头/片尾：默认均关闭，旧版本升级后不会自动开启
+    fun skipIntroEnabled(): Boolean = prefs.getBoolean(KEY_SKIP_INTRO_ENABLED, false)
+    fun setSkipIntroEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SKIP_INTRO_ENABLED, enabled).apply()
+    }
+
+    fun skipIntroSec(): Int = prefs.getInt(KEY_SKIP_INTRO_SEC, 85).coerceIn(0, 600)
     fun setSkipIntroSec(v: Int) {
-        prefs.edit().putInt(KEY_SKIP_INTRO_SEC, v.coerceIn(5, 300)).apply()
+        prefs.edit().putInt(KEY_SKIP_INTRO_SEC, v.coerceIn(0, 600)).apply()
+    }
+
+    fun skipOutroEnabled(): Boolean = prefs.getBoolean(KEY_SKIP_OUTRO_ENABLED, false)
+    fun setSkipOutroEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SKIP_OUTRO_ENABLED, enabled).apply()
+    }
+
+    fun skipOutroSec(): Int = prefs.getInt(KEY_SKIP_OUTRO_SEC, 90).coerceIn(0, 600)
+    fun setSkipOutroSec(v: Int) {
+        prefs.edit().putInt(KEY_SKIP_OUTRO_SEC, v.coerceIn(0, 600)).apply()
     }
 
     // ---------------- Theme ----------------
@@ -693,6 +711,7 @@ class SettingsStore(context: Context) {
         private const val KEY_FG_SHIZUKU = "fg_shizuku"
         private const val KEY_FG_WIDE = "fg_wide_motion"
         private const val KEY_FG_GPU_TIMING = "fg_gpu_timing"
+        private const val KEY_FG_THERMAL_THROTTLE = "fg_thermal_throttle_enabled"
         private const val KEY_HISTORY = "history"
         private const val KEY_FPS_OVERLAY = "fps_overlay"
         private const val KEY_FPS_OVERLAY_POS = "fps_overlay_pos"
@@ -723,7 +742,10 @@ class SettingsStore(context: Context) {
         private const val KEY_DEFAULT_VOLUME_GAIN = "volume_gain"
         private const val KEY_SUB_POS = "sub_pos"
         private const val KEY_SUB_CODEPAGE = "sub_codepage"
+        private const val KEY_SKIP_INTRO_ENABLED = "skip_intro_enabled"
         private const val KEY_SKIP_INTRO_SEC = "skip_intro_sec"
+        private const val KEY_SKIP_OUTRO_ENABLED = "skip_outro_enabled"
+        private const val KEY_SKIP_OUTRO_SEC = "skip_outro_sec"
         const val DEFAULT_PLAYLIST_ID = "default"
         const val DEFAULT_PLAYLIST_NAME = "默认播放列表"
 

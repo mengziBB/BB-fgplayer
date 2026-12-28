@@ -102,11 +102,12 @@ data class FrameGenConfig(
     val enabled: Boolean = true,
     val multiplier: Int = 2,
     val fillDisplay: Boolean = false,
-    val halfFlow: Boolean = true,
+    val halfFlow: Boolean = false,
     val performanceMode: Boolean = false,
     val wideMotion: Boolean = false,
     val gpuTiming: Boolean = false,
     val bypass: Boolean = false,
+    val thermalThrottleEnabled: Boolean = true,
 )
 
 data class HistoryEntry(

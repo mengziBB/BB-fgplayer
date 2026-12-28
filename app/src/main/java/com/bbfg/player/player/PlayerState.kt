@@ -43,6 +43,7 @@ data class PlayerState(
     val lsfgFlowMs: Double = 0.0,
     val lsfgFusionMs: Double = 0.0,
     val lsfgError: String? = null,
+    val lsfgThermalThrottled: Boolean = false,
     // [T05] 章节 / AB 循环 / 字幕位置与编码 / 次字幕 / 画面比例
     val chapters: List<ChapterItem> = emptyList(),
     val currentChapter: Int = -1,

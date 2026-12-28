@@ -149,7 +149,7 @@ import java.io.File
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private enum class PlayerSheet { None, Speed, Subtitle, Audio, More, Playlist, Chapters }
+private enum class PlayerSheet { None, Speed, Subtitle, Audio, More, Playlist, Chapters, SkipMarkers }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,7 +188,14 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var sleepTimerMode by remember { mutableStateOf("off") }
     var sleepRemainingSec by remember { mutableStateOf(0) }
     var sleepTimerJob by remember { mutableStateOf<Job?>(null) }
+    // [2026-12-28] 跳过片头/片尾：默认全部关闭，片头与片尾独立开关与时长
+    var skipIntroEnabled by remember { mutableStateOf(settings.skipIntroEnabled()) }
     var skipIntroSec by remember { mutableStateOf(settings.skipIntroSec()) }
+    var skipOutroEnabled by remember { mutableStateOf(settings.skipOutroEnabled()) }
+    var skipOutroSec by remember { mutableStateOf(settings.skipOutroSec()) }
+    // 每个视频每轮播放仅自动触发一次（切换视频或重新加载时随 ready 重置）
+    var introSkipHandled by remember(activeRequest.url, state.ready) { mutableStateOf(false) }
+    var outroSkipHandled by remember(activeRequest.url, state.ready) { mutableStateOf(false) }
 
     fun resolvedHeaders(): Map<String, String> {
         val req = activeRequest
@@ -390,6 +397,26 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         return (others.ifEmpty { list }).random()
     }
 
+    // 按当前播放模式计算下一集；片尾跳过与自然播完共用同一套判定
+    fun nextEntryForMode(list: List<MediaEntry>, req: PlayerRequest): MediaEntry? {
+        if (list.isEmpty()) return null
+        val idx = list.indexOfFirst { it.url == req.url }
+        return when (playbackMode) {
+            PlaybackMode.SINGLE_LOOP -> list.getOrNull(idx) ?: list.first()
+            PlaybackMode.SHUFFLE -> {
+                val others = list.filter { it.url != req.url }
+                (others.ifEmpty { list }).randomOrNull()
+            }
+            PlaybackMode.SEQUENTIAL -> {
+                if (!settings.autoNextEnabled()) return null
+                if (idx in 0 until list.lastIndex) list[idx + 1] else null
+            }
+            PlaybackMode.LIST_LOOP -> list.getOrNull(
+                if (idx in 0 until list.lastIndex) idx + 1 else 0,
+            )
+        }
+    }
+
     fun queuePrev() {
         when (playbackMode) {
             PlaybackMode.SINGLE_LOOP -> currentQueueEntry()?.let { playEpisode(it) }
@@ -589,23 +616,74 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 loadPlayableSiblings(context.applicationContext, settings, req)
             }.getOrDefault(emptyList())
         }
-        if (list.isEmpty()) return@LaunchedEffect
-        val idx = list.indexOfFirst { it.url == req.url }
-        val next: MediaEntry = when (playbackMode) {
-            PlaybackMode.SINGLE_LOOP -> list.getOrNull(idx) ?: list.first()
-            PlaybackMode.SHUFFLE -> {
-                val others = list.filter { it.url != req.url }
-                (others.ifEmpty { list }).random()
-            }
-            PlaybackMode.SEQUENTIAL -> {
-                if (!settings.autoNextEnabled()) return@LaunchedEffect
-                if (idx in 0 until list.lastIndex) list[idx + 1] else null
-            }
-            PlaybackMode.LIST_LOOP -> list.getOrNull(if (idx in 0 until list.lastIndex) idx + 1 else 0)
-        } ?: return@LaunchedEffect
+        val next = nextEntryForMode(list, req) ?: return@LaunchedEffect
         settings.updateHistoryPosition(req.url, 0.0, state.duration)
         if (list !== siblings) siblings = list
         playEpisode(next, list)
+    }
+
+    // [2026-12-28] 片头自动跳过：起播/时长就绪后仅触发一次
+    LaunchedEffect(
+        activeRequest.url,
+        state.ready,
+        state.duration,
+        skipIntroEnabled,
+        skipIntroSec,
+        introSkipHandled,
+    ) {
+        if (!state.ready || introSkipHandled) return@LaunchedEffect
+        if (!skipIntroEnabled || skipIntroSec <= 0) return@LaunchedEffect
+        val duration = state.duration
+        if (!duration.isFinite() || duration <= 0.0) return@LaunchedEffect
+        if (duration <= skipIntroSec + 10.0) return@LaunchedEffect
+        val currentPos = state.position
+        if (currentPos >= skipIntroSec) {
+            introSkipHandled = true
+            return@LaunchedEffect
+        }
+        introSkipHandled = true
+        MpvController.seekTo(skipIntroSec.toDouble())
+        showHint("已跳过片头 ${formatTime(skipIntroSec.toDouble())}")
+    }
+
+    // [2026-12-28] 片尾自动跳过：到达触发点仅触发一次；尊重「播完本集」定时关闭
+    LaunchedEffect(
+        activeRequest.url,
+        state.ready,
+        state.position,
+        state.duration,
+        skipOutroEnabled,
+        skipOutroSec,
+        playbackMode,
+        sleepTimerMode,
+        outroSkipHandled,
+    ) {
+        if (!state.ready || outroSkipHandled) return@LaunchedEffect
+        if (!skipOutroEnabled || skipOutroSec <= 0) return@LaunchedEffect
+        val duration = state.duration
+        if (!duration.isFinite() || duration <= skipOutroSec + 10.0) return@LaunchedEffect
+        val threshold = duration - skipOutroSec
+        if (state.position < threshold - 0.15) return@LaunchedEffect
+        outroSkipHandled = true
+        // 定时关闭「播完本集」优先：不切下一集，让本集自然结束并由 EOF 逻辑暂停
+        if (sleepTimerMode == "eof") return@LaunchedEffect
+        val req = activeRequest
+        val list = siblings.ifEmpty {
+            runCatching {
+                loadPlayableSiblings(context.applicationContext, settings, req)
+            }.getOrDefault(emptyList())
+        }
+        val next = nextEntryForMode(list, req)
+        settings.updateHistoryPosition(req.url, 0.0, duration)
+        if (next != null) {
+            if (list !== siblings) siblings = list
+            showHint("已跳过片尾，播放下一集")
+            playEpisode(next, list)
+        } else {
+            MpvController.seekTo(duration)
+            MpvController.setPause(true)
+            showHint("已跳过片尾")
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1122,6 +1200,11 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     showHint("播放模式：${next.label}")
                     poke()
                 },
+                skipMarkersActive = skipIntroEnabled || skipOutroEnabled,
+                onOpenSkipMarkers = {
+                    sheet = PlayerSheet.SkipMarkers
+                    poke()
+                },
                 onPrevious = { queuePrev(); poke() },
                 onNext = { queueNext(); poke() },
                 onOpenSheet = { sheet = it; poke() },
@@ -1352,7 +1435,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     fpsOverlayEnabled = fpsOverlayEnabled,
                     presentFps = presentFps,
                     refreshRate = refreshRate.toDouble(),
-                    skipIntroSec = skipIntroSec,
                     sleepTimerMode = sleepTimerMode,
                     sleepRemainingSec = sleepRemainingSec,
                     onFpsOverlayToggle = {
@@ -1374,21 +1456,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         showHint("软件音量增益：$pct%")
                     },
                     onSleepTimer = { mode -> setSleepTimer(mode) },
-                    onSkipIntro = {
-                        MpvController.seekTo(state.position + skipIntroSec)
-                        showHint("已跳过片头 ${skipIntroSec}s")
-                    },
-                    onSkipIntroAdjust = { delta ->
-                        val next = (skipIntroSec + delta).coerceIn(5, 300)
-                        skipIntroSec = next
-                        settings.setSkipIntroSec(next)
-                        showHint("片头跳过时长：${next}s")
-                    },
-                    onSkipIntroReset = {
-                        skipIntroSec = 85
-                        settings.setSkipIntroSec(85)
-                        showHint("片头跳过时长已重置为 85s")
-                    },
                     onSetAbA = {
                         MpvController.setAbLoopA()
                         showHint("已设置 A 点：${formatTime(state.position)}")
@@ -1425,6 +1492,44 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     sheet = PlayerSheet.None
                     poke()
                 }
+                PlayerSheet.SkipMarkers -> SkipMarkerSheet(
+                    context = context,
+                    videoUrl = activeRequest.url,
+                    position = state.position,
+                    duration = state.duration,
+                    introEnabled = skipIntroEnabled,
+                    introSec = skipIntroSec,
+                    outroEnabled = skipOutroEnabled,
+                    outroSec = skipOutroSec,
+                    onIntroEnabledChange = { checked ->
+                        skipIntroEnabled = checked
+                        settings.setSkipIntroEnabled(checked)
+                    },
+                    onIntroSecChange = { sec ->
+                        val value = sec.coerceIn(0, 600)
+                        skipIntroSec = value
+                        settings.setSkipIntroSec(value)
+                    },
+                    onOutroEnabledChange = { checked ->
+                        skipOutroEnabled = checked
+                        settings.setSkipOutroEnabled(checked)
+                    },
+                    onOutroSecChange = { sec ->
+                        val value = sec.coerceIn(0, 600)
+                        skipOutroSec = value
+                        settings.setSkipOutroSec(value)
+                    },
+                    onDisableAll = {
+                        skipIntroEnabled = false
+                        skipOutroEnabled = false
+                        settings.setSkipIntroEnabled(false)
+                        settings.setSkipOutroEnabled(false)
+                    },
+                    onDismiss = {
+                        sheet = PlayerSheet.None
+                        poke()
+                    },
+                )
                 PlayerSheet.None -> Unit
             }
         }
@@ -1663,6 +1768,8 @@ private fun PlayerControls(
     hasNext: Boolean,
     playbackMode: PlaybackMode,
     onCyclePlaybackMode: () -> Unit,
+    skipMarkersActive: Boolean,
+    onOpenSkipMarkers: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit,
@@ -1722,6 +1829,9 @@ private fun PlayerControls(
                                     else -> "FXFG 准备中"
                                 },
                             )
+                            if (state.lsfgThermalThrottled && state.lsfgActive) {
+                                append(" · 温控降级中")
+                            }
                         }
                     }
                     if (meta.isNotBlank()) {
@@ -1833,6 +1943,26 @@ private fun PlayerControls(
                         )
                         Spacer(Modifier.size(4.dp))
                         Text(playbackMode.label, color = Color.White)
+                    }
+                    // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
+                    TextButton(onClick = onOpenSkipMarkers) {
+                        val activeTint = if (skipMarkersActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.White
+                        }
+                        Icon(
+                            Icons.Filled.SkipNext,
+                            contentDescription = "跳过片头和片尾",
+                            tint = activeTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text(
+                            "跳片头尾",
+                            color = activeTint,
+                            fontWeight = if (skipMarkersActive) FontWeight.Bold else FontWeight.Normal,
+                        )
                     }
                     Spacer(Modifier.weight(1f))
                     // [T09] 章节入口：仅在当前视频有章节时显示
@@ -2292,7 +2422,6 @@ private fun MoreSheet(
     fpsOverlayEnabled: Boolean,
     presentFps: Double,
     refreshRate: Double,
-    skipIntroSec: Int,
     sleepTimerMode: String,
     sleepRemainingSec: Int,
     onFpsOverlayToggle: (Boolean) -> Unit,
@@ -2301,9 +2430,6 @@ private fun MoreSheet(
     onAspectMode: (String) -> Unit,
     onVolumeGain: (Int) -> Unit,
     onSleepTimer: (String) -> Unit,
-    onSkipIntro: () -> Unit,
-    onSkipIntroAdjust: (Int) -> Unit,
-    onSkipIntroReset: () -> Unit,
     onSetAbA: () -> Unit,
     onSetAbB: () -> Unit,
     onClearAb: () -> Unit,
@@ -2328,6 +2454,8 @@ private fun MoreSheet(
         InfoLine(
             "FXFG 状态",
             when {
+                state.lsfgActive && state.lsfgThermalThrottled ->
+                    "运行中 ${state.lsfgMultiplier}× · 温控降级中"
                 state.lsfgActive -> "运行中 ${state.lsfgMultiplier}×"
                 state.lsfgStarting -> "初始化中…"
                 state.lsfgAutoPassthrough -> "自动直通（源帧率已接近刷新率）"
@@ -2335,6 +2463,9 @@ private fun MoreSheet(
                 else -> "关闭"
             },
         )
+        if (state.lsfgThermalThrottled) {
+            InfoLine("温控降级", "已开启（性能着色器 + 半分辨率光流，最高 2×）")
+        }
         if (state.lsfgActive) {
             InfoLine("FXFG 输入帧率", "%.2f fps".format(state.lsfgInputFps))
             InfoLine("FXFG 生成帧率", "%.2f fps".format(state.lsfgGeneratedFps))
@@ -2442,25 +2573,6 @@ private fun MoreSheet(
                     label = { Text(label, color = Color.White) },
                 )
             }
-        }
-
-        // [T09] 片头跳过
-        Spacer(Modifier.height(16.dp))
-        Text("片头跳过", style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onSkipIntro) {
-                Text("跳过片头 (+${skipIntroSec}s)", color = Color.White)
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { onSkipIntroAdjust(-15) }) { Text("-15s", color = Color.White) }
-            Text(
-                "${skipIntroSec}s",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFD0D8D8),
-            )
-            TextButton(onClick = { onSkipIntroAdjust(15) }) { Text("+15s", color = Color.White) }
-            TextButton(onClick = onSkipIntroReset) { Text("重置", color = Color.White) }
         }
 
         // [T09] A-B 循环与逐帧
@@ -2582,6 +2694,13 @@ private fun MoreSheet(
                 Switch(
                     checked = fg.bypass,
                     onCheckedChange = { onFgChange(fg.copy(bypass = it)) },
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("温控降级（严重过热时）", modifier = Modifier.weight(1f), color = Color.White)
+                Switch(
+                    checked = fg.thermalThrottleEnabled,
+                    onCheckedChange = { onFgChange(fg.copy(thermalThrottleEnabled = it)) },
                 )
             }
             Spacer(Modifier.height(6.dp))
