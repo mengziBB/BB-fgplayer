@@ -126,3 +126,16 @@
   - 备注：面板底色由 `0xFF10282A` 深绿改为 `0xFF101F30` 深蓝（90%）、描边改为天蓝 `0xFF8FD6FF`（34%）；`PanelActionChip` 新增未选中/选中容器与描边颜色参数，`PlayerActionChip` 统一传入蓝调（未选中 `0xB8D9F2` 10% 底/30% 边，选中 `0xFF1E6FA8` 底 + `0xFF8FD6FF` 边）；顶部插帧栏保持青绿不变。
 - [x] 验证与构建（收尾）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,098,247 字节（72.57 MB），SHA-256 `B8F8759312CE4BDCF617F78BC72F2BB3E90FC41455FB9E80063DAB86C46F5083`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+### 2026-12-28 新增：GitHub Releases 应用内检查更新 / 下载 / 安装
+
+- [x] 更新检查（GitHub Releases API）
+  - 备注：新增 `update/AppUpdater.kt`：请求 `https://api.github.com/repos/mengziBB/BB-fgplayer/releases/latest`，解析 `tag_name/name/body/html_url/published_at/assets`，优先选择含 `arm64-v8a` 的 `.apk` 附件；版本号归一化后与 `BuildConfig.VERSION_NAME` 逐段比较；自动检查 24 小时冷却（`app_updater` SharedPreferences 记录 `last_check_ms`），网络失败静默不打扰；支持「跳过此版本」持久化与恢复。
+- [x] 更新弹窗（Compose）
+  - 备注：新增 `ui/UpdateDialog.kt`：发现新版本显示版本号、更新说明（可滚动）、安装包名与大小，按钮「立即更新 / 稍后再说 / 跳过此版本 / 浏览器打开」；下载中显示进度条、百分比、已下载/总大小，可取消；下载完成提示安装；失败显示原因并支持重试/重新下载；通过 `UpdateDialogHostConnected` 独立订阅状态，下载进度刷新不引起主界面重组。
+- [x] 应用内下载、SHA-256 校验与系统安装器
+  - 备注：OkHttp 流式下载 APK 到 `cacheDir/updates`（64KB 缓冲、100ms 节流刷新进度，启动/下载前清理旧缓存）；SHA-256 依次取 Release Asset `digest`（`sha256:`）、更新说明 `SHA-256:` 或 APK 文件名行内 64 位十六进制，校验失败删除临时包并提示；下载完成通过 `FileProvider`（authority `${applicationId}.fileprovider`）转 `content://` + `ACTION_VIEW` 调起系统安装器；Android 8+ 检查 `canRequestPackageInstalls()`，未授权时跳转「安装未知应用」设置，AppRoot `ON_RESUME` 自动继续安装。
+- [x] Manifest / 资源 / 设置页入口
+  - 备注：`AndroidManifest.xml` 新增 `REQUEST_INSTALL_PACKAGES` 权限与 `androidx.core.content.FileProvider`（仅暴露 `cacheDir/updates/`）；新增 `res/xml/file_paths.xml`；`AppRoot` 启动后台静默检查 + 挂载更新弹窗 + 生命周期回调解处理授权返回；`SettingsScreen` 新增「更新」卡片：显示当前 `BuildConfig.VERSION_NAME/VERSION_CODE`、手动「检查更新」按钮（检查中状态）、已跳过版本及「取消跳过」；「关于」版本文案改为从 `BuildConfig` 读取（修正原来硬编码 1.1.0）；`README.md` 同步并提示覆盖安装需固定签名。
+- [x] 验证与构建（应用内更新）
+  - 备注：已用代理访问 GitHub API 确认真实返回包含 `tag_name=v1.2.0`、`assets[].digest=sha256:...`，与解析/校验逻辑一致；`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，77,813,990 字节（74.21 MB），SHA-256 `026EDCF2D8B138CEC6CC5E051BDA53FBF235A188EE53C3710E2DADE1FF3B7C91`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

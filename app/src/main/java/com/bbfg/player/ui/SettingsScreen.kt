@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +48,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,11 +81,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bbfg.player.BuildConfig
 import com.bbfg.player.data.CustomMacro
 import com.bbfg.player.data.FrameGenConfig
 import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.data.WebDavConnection
 import com.bbfg.player.player.MpvConfManager
+import com.bbfg.player.update.AppUpdater
 import com.bbfg.player.util.DiagLog
 import com.bbfg.player.util.formatSize
 import java.text.SimpleDateFormat
@@ -99,6 +103,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
 
     var page by remember { mutableStateOf(0) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var skippedUpdateVersion by remember { mutableStateOf(AppUpdater.skippedVersion(context)) }
 
     BackHandler {
         if (page != 0) page = 0 else onBack()
@@ -708,11 +714,75 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            item { SectionHeader("更新") }
+            item {
+                SettingCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "当前版本 v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "通过 GitHub Releases 检查更新，应用内下载并调起系统安装器",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                if (!checkingUpdate) {
+                                    checkingUpdate = true
+                                    AppUpdater.checkNow(context, manual = true) { msg ->
+                                        checkingUpdate = false
+                                        skippedUpdateVersion = AppUpdater.skippedVersion(context)
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            enabled = !checkingUpdate,
+                        ) {
+                            if (checkingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.size(6.dp))
+                            }
+                            Text(if (checkingUpdate) "检查中…" else "检查更新")
+                        }
+                    }
+                    skippedUpdateVersion?.let { ver ->
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "已跳过版本 v$ver（启动时不再提示）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    AppUpdater.clearSkippedVersion(context)
+                                    skippedUpdateVersion = null
+                                    Toast.makeText(context, "已恢复提示 v$ver", Toast.LENGTH_SHORT).show()
+                                },
+                            ) { Text("取消跳过") }
+                        }
+                    }
+                }
+            }
+
             item { SectionHeader("关于") }
             item {
                 SettingCard {
                     // [PATCH-14] 软件更名为 BB-fgplayer
-                    Text("BB-fgplayer 1.1.0", fontWeight = FontWeight.Medium)
+                    Text(
+                        "BB-fgplayer ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
+                        fontWeight = FontWeight.Medium,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "基于 libmpv 的 Material 3 播放器，支持 WebDAV、外挂字幕、Anime4K 宏与 Frayxel (FXFG) 插帧管线。",

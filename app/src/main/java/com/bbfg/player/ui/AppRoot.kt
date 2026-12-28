@@ -21,6 +21,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +32,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bbfg.player.player.PlayerRequest
+import com.bbfg.player.update.AppUpdater
 
 @Composable
 fun AppRoot(
@@ -43,6 +48,18 @@ fun AppRoot(
         mutableStateOf<PlayerRequest?>(null)
     }
     val context = LocalContext.current
+
+    // [2026-12-28] 应用内更新：从「安装未知应用」系统授权页返回时自动继续调起安装器
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) AppUpdater.onHostResume(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // 启动后后台静默检查更新（24 小时冷却，失败不打扰）
+    LaunchedEffect(Unit) { AppUpdater.autoCheck(context) }
 
     // [T10] 外部 Intent 播放请求：进入播放器后立即通知 Activity 清空，避免重建时重复起播
     LaunchedEffect(externalRequest) {
@@ -155,4 +172,7 @@ fun AppRoot(
             }
         }
     }
+
+    // [2026-12-28] 应用内更新弹窗（内部自行订阅状态，仅在主界面挂载；下载进度刷新不影响主界面）
+    UpdateDialogHostConnected()
 }
