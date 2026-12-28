@@ -71,3 +71,14 @@
   - 备注：右上角入口改为圆角边框按钮（1.5dp 85% 白描边 + 半透明黑底 + 最小高度 48dp），三点图标由 22dp 放大到 32dp，并在右侧标注「更多选项面板」。
 - [x] 验证与构建（追加改动）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，77,384,051 字节（73.80 MB），SHA-256 `C6BABEB4DC25D43A46E3714B2BED8078485E9D72227FF3E19BBD169A845C64BE`；已复制到桌面 `BB-fgplayer_1.2.0_vc11_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+### 2026-12-28 追加：统一 Chip 风格 + 插帧选项上移 + 操作按钮放大分两行
+
+- [x] 进度条上方操作按钮统一为插帧选项同款 Chip
+  - 备注：`PanelChips.kt` 新增 `PanelActionChip`（基于 `FilterChip`，与 `PanelFilterChip` 共用胶囊圆角、未选中 8% 白底 + 22% 白描边、选中 `#00A896` 填充 + `#66FFF2` 描边及纯白粗体）；新增工具栏统一尺寸 `PanelToolbarChipHeight = 52.dp`、`PanelToolbarChipFontSize = 15.sp`，`PanelFilterChip` 支持 `height/fontSize` 参数（侧边面板默认仍为 44dp/14sp）。`PlayerScreen` 中倍速、播放模式、跳片头尾、截图、画中画、章节、播放列表、字幕、音轨、旋转、锁屏全部改用 `PanelActionChip`（图标 22dp + 文字），跳片头尾在启用时保持高亮选中态。
+- [x] 「插帧选项」整行移至屏幕顶部
+  - 备注：原位于进度条上方的 FXFG 插帧 FlowRow（插帧开关/自动/2×–6×/着色器标准与性能/光流全分辨率与半分辨率）移动到顶部标题栏与「更多选项面板」按钮下方，居中换行排列，尺寸同步为 52dp/15sp。
+- [x] 操作按钮放大并支持两行居中排布
+  - 备注：进度条上方操作按钮 FlowRow 使用 `widthIn(max = 980.dp).fillMaxWidth()` 限制在 980dp 内居中，水平/垂直间距 8dp；即使宽屏也自然分成两行，不再挤成一行小按钮。
+- [x] 验证与构建（统一 Chip 风格改动）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，75,976,523 字节（72.46 MB），SHA-256 `3391C8F9DFB6EB517DB4AE6EC2EBE5ACACC89D4ABFAC1C1DEC7C0B2A35E2E221`；已复制到桌面 `BB-fgplayer_1.2.0_vc11_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

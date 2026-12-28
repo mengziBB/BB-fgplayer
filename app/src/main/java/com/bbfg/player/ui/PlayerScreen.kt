@@ -1948,222 +1948,222 @@ private fun PlayerControls(
                 }
             }
 
+            // [PATCH-03] FXFG 快捷调试选项（开关/倍率/着色器变体/光流分辨率）
+            // [2026-12-28] 插帧选项整行上移到屏幕顶部标题栏下方，把进度条上方留给播放操作按钮
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 2.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // 顶部插帧选项与下方操作按钮共用 52dp 高 / 15sp 字的工具栏 Chip 尺寸
+                PanelFilterChip(
+                    selected = fg.enabled,
+                    onClick = { onFgChange(fg.copy(enabled = !fg.enabled)) },
+                    text = if (fg.enabled) "插帧: 开" else "插帧: 关",
+                    height = PanelToolbarChipHeight,
+                    fontSize = PanelToolbarChipFontSize,
+                )
+                PanelFilterChip(
+                    selected = fg.fillDisplay,
+                    onClick = { onFgChange(fg.copy(fillDisplay = true)) },
+                    text = "自动",
+                    height = PanelToolbarChipHeight,
+                    fontSize = PanelToolbarChipFontSize,
+                )
+                (2..6).forEach { m ->
+                    PanelFilterChip(
+                        selected = !fg.fillDisplay && fg.multiplier == m,
+                        onClick = { onFgChange(fg.copy(fillDisplay = false, multiplier = m)) },
+                        text = "${m}×",
+                        height = PanelToolbarChipHeight,
+                        fontSize = PanelToolbarChipFontSize,
+                    )
+                }
+                PanelFilterChip(
+                    selected = !fg.performanceMode,
+                    onClick = { onFgChange(fg.copy(performanceMode = false)) },
+                    text = "着色器: 标准",
+                    height = PanelToolbarChipHeight,
+                    fontSize = PanelToolbarChipFontSize,
+                )
+                PanelFilterChip(
+                    selected = fg.performanceMode,
+                    onClick = { onFgChange(fg.copy(performanceMode = true)) },
+                    text = "着色器: 性能",
+                    height = PanelToolbarChipHeight,
+                    fontSize = PanelToolbarChipFontSize,
+                )
+                PanelFilterChip(
+                    selected = !fg.halfFlow,
+                    onClick = { onFgChange(fg.copy(halfFlow = false)) },
+                    text = "光流: 全分辨率",
+                    height = PanelToolbarChipHeight,
+                    fontSize = PanelToolbarChipFontSize,
+                )
+                PanelFilterChip(
+                    selected = fg.halfFlow,
+                    onClick = { onFgChange(fg.copy(halfFlow = true)) },
+                    text = "光流: 半分辨率",
+                    height = PanelToolbarChipHeight,
+                    fontSize = PanelToolbarChipFontSize,
+                )
+            }
+
             Spacer(Modifier.weight(1f))
 
             Spacer(Modifier.weight(1f))
 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                // [PATCH-03] FXFG 快捷调试选项（开关/倍率/着色器变体/光流分辨率）
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    PanelFilterChip(
-                        selected = fg.enabled,
-                        onClick = { onFgChange(fg.copy(enabled = !fg.enabled)) },
-                        text = if (fg.enabled) "插帧: 开" else "插帧: 关",
-                    )
-                    PanelFilterChip(
-                        selected = fg.fillDisplay,
-                        onClick = { onFgChange(fg.copy(fillDisplay = true)) },
-                        text = "自动",
-                    )
-                    (2..6).forEach { m ->
-                        PanelFilterChip(
-                            selected = !fg.fillDisplay && fg.multiplier == m,
-                            onClick = { onFgChange(fg.copy(fillDisplay = false, multiplier = m)) },
-                            text = "${m}×",
-                        )
-                    }
-                    PanelFilterChip(
-                        selected = !fg.performanceMode,
-                        onClick = { onFgChange(fg.copy(performanceMode = false)) },
-                        text = "着色器: 标准",
-                    )
-                    PanelFilterChip(
-                        selected = fg.performanceMode,
-                        onClick = { onFgChange(fg.copy(performanceMode = true)) },
-                        text = "着色器: 性能",
-                    )
-                    PanelFilterChip(
-                        selected = !fg.halfFlow,
-                        onClick = { onFgChange(fg.copy(halfFlow = false)) },
-                        text = "光流: 全分辨率",
-                    )
-                    PanelFilterChip(
-                        selected = fg.halfFlow,
-                        onClick = { onFgChange(fg.copy(halfFlow = true)) },
-                        text = "光流: 半分辨率",
-                    )
-                }
-                // [2026-12-28 P1] 功能按钮统一 >=48dp 热区，窄屏自动换行；截图从 More 面板外移至此
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    TextButton(
-                        onClick = { onOpenSheet(PlayerSheet.Speed) },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                // [2026-12-28] 操作按钮改为与插帧选项同款描边胶囊 Chip，并整体放大；
+                // 最大宽度约束让宽屏也自然排成两行，而不是挤成一行小按钮。
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    FlowRow(
+                        Modifier.widthIn(max = 980.dp).fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            Icons.Filled.Speed,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        PanelActionChip(
+                            text = "${"%.2g".format(state.speed)}×",
+                            onClick = { onOpenSheet(PlayerSheet.Speed) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Speed,
+                                    contentDescription = null,
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text("${"%.2g".format(state.speed)}×", color = Color.White)
-                    }
-                    // [T06] 播放模式循环切换按钮（单个循环 / 随机播放 / 顺序播放 / 列表循环）
-                    TextButton(
-                        onClick = onCyclePlaybackMode,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            playbackModeIcon(playbackMode),
-                            contentDescription = playbackMode.label,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        // [T06] 播放模式循环切换按钮（单个循环 / 随机播放 / 顺序播放 / 列表循环）
+                        PanelActionChip(
+                            text = playbackMode.label,
+                            onClick = onCyclePlaybackMode,
+                            leadingIcon = {
+                                Icon(
+                                    playbackModeIcon(playbackMode),
+                                    contentDescription = playbackMode.label,
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text(playbackMode.label, color = Color.White)
-                    }
-                    // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
-                    TextButton(
-                        onClick = onOpenSkipMarkers,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        val activeTint = if (skipMarkersActive) {
-                            Color(0xFF66FFF2)
-                        } else {
-                            Color.White
-                        }
-                        Icon(
-                            Icons.Filled.SkipNext,
-                            contentDescription = "跳过片头和片尾",
-                            tint = activeTint,
-                            modifier = Modifier.size(20.dp),
+                        // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
+                        PanelActionChip(
+                            text = "跳片头尾",
+                            onClick = onOpenSkipMarkers,
+                            selected = skipMarkersActive,
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.SkipNext,
+                                    contentDescription = "跳过片头和片尾",
+                                    tint = if (skipMarkersActive) Color.White else PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text(
-                            "跳片头尾",
-                            color = activeTint,
-                            fontWeight = if (skipMarkersActive) FontWeight.Bold else FontWeight.Normal,
+                        // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
+                        PanelActionChip(
+                            text = "截图",
+                            onClick = onScreenshot,
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.PhotoCamera,
+                                    contentDescription = "截图",
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                    }
-                    // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
-                    TextButton(
-                        onClick = onScreenshot,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.PhotoCamera,
-                            contentDescription = "截图",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        // [T07] 画中画入口：从右上角移入进度条上方快捷栏，与其它功能一起排列
+                        PanelActionChip(
+                            text = "画中画",
+                            onClick = onEnterPip,
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.PictureInPictureAlt,
+                                    contentDescription = "小窗播放（画中画）",
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text("截图", color = Color.White)
-                    }
-                    // [T07] 画中画入口：从右上角移入进度条上方快捷栏，与其它功能一起排列
-                    TextButton(
-                        onClick = onEnterPip,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.PictureInPictureAlt,
-                            contentDescription = "小窗播放（画中画）",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.size(4.dp))
-                        Text("画中画", color = Color.White)
-                    }
-                    // [2026-12-28] 快捷栏所有按钮统一「图标 + 文字」，避免只靠图标猜测功能
-                    // [T09] 章节入口：仅在当前视频有章节时显示
-                    if (state.chapters.isNotEmpty()) {
-                        TextButton(
-                            onClick = { onOpenSheet(PlayerSheet.Chapters) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.FormatListNumbered,
-                                contentDescription = "章节",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
+                        // [T09] 章节入口：仅在当前视频有章节时显示
+                        if (state.chapters.isNotEmpty()) {
+                            PanelActionChip(
+                                text = "章节",
+                                onClick = { onOpenSheet(PlayerSheet.Chapters) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.FormatListNumbered,
+                                        contentDescription = "章节",
+                                        tint = PanelChipUnselectedText,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                },
                             )
-                            Spacer(Modifier.size(4.dp))
-                            Text("章节", color = Color.White)
                         }
-                    }
-                    // [T06] 播放列表入口
-                    TextButton(
-                        onClick = { onOpenSheet(PlayerSheet.Playlist) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.QueueMusic,
-                            contentDescription = "播放列表",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        // [T06] 播放列表入口
+                        PanelActionChip(
+                            text = "播放列表",
+                            onClick = { onOpenSheet(PlayerSheet.Playlist) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.QueueMusic,
+                                    contentDescription = "播放列表",
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text("播放列表", color = Color.White)
-                    }
-                    TextButton(
-                        onClick = { onOpenSheet(PlayerSheet.Subtitle) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Subtitles,
-                            contentDescription = "字幕",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        PanelActionChip(
+                            text = "字幕",
+                            onClick = { onOpenSheet(PlayerSheet.Subtitle) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Subtitles,
+                                    contentDescription = "字幕",
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text("字幕", color = Color.White)
-                    }
-                    TextButton(
-                        onClick = { onOpenSheet(PlayerSheet.Audio) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Audiotrack,
-                            contentDescription = "音轨",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        PanelActionChip(
+                            text = "音轨",
+                            onClick = { onOpenSheet(PlayerSheet.Audio) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Audiotrack,
+                                    contentDescription = "音轨",
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text("音轨", color = Color.White)
-                    }
-                    TextButton(
-                        onClick = onRotate,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.ScreenRotation,
-                            contentDescription = "旋转屏幕",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        PanelActionChip(
+                            text = "旋转",
+                            onClick = onRotate,
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.ScreenRotation,
+                                    contentDescription = "旋转屏幕",
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text("旋转", color = Color.White)
-                    }
-                    // [T07] 防误触锁屏
-                    TextButton(
-                        onClick = onToggleLock,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Lock,
-                            contentDescription = "锁屏",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        // [T07] 防误触锁屏
+                        PanelActionChip(
+                            text = "锁屏",
+                            onClick = onToggleLock,
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    contentDescription = "锁屏",
+                                    tint = PanelChipUnselectedText,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.size(4.dp))
-                        Text("锁屏", color = Color.White)
                     }
                 }
                 // [2026-12-28 P1] 进度条缩短并居中，避免横跨整屏
