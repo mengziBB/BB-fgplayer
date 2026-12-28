@@ -11,43 +11,69 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-val SeedTeal = Color(0xFF006A6A)
-val SeedAmber = Color(0xFF7A5900)
+val SeedTeal = Color(0xFF0E8C82)
+val SeedAmber = Color(0xFFF59E0B)
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF9CF1F0),
-    onPrimary = Color(0xFF003737),
-    primaryContainer = Color(0xFF004F4F),
-    onPrimaryContainer = Color(0xFF9CF1F0),
-    secondary = Color(0xFFEBC258),
-    onSecondary = Color(0xFF3E2E00),
-    background = Color(0xFF0F1414),
-    onBackground = Color(0xFFDEE4E3),
-    surface = Color(0xFF141A1A),
-    onSurface = Color(0xFFDEE4E3),
-    surfaceVariant = Color(0xFF3F4949),
-    onSurfaceVariant = Color(0xFFBEC9C8),
+    primary = Color(0xFF5FE3D3),
+    onPrimary = Color(0xFF003733),
+    primaryContainer = Color(0xFF0B4A46),
+    onPrimaryContainer = Color(0xFFB6F5EC),
+    secondary = Color(0xFFFFC65C),
+    onSecondary = Color(0xFF3D2A00),
+    secondaryContainer = Color(0xFF573F12),
+    onSecondaryContainer = Color(0xFFFFE2A8),
+    tertiary = Color(0xFFFF9A8B),
+    onTertiary = Color(0xFF4F0E07),
+    tertiaryContainer = Color(0xFF6B2118),
+    onTertiaryContainer = Color(0xFFFFDAD3),
+    background = Color(0xFF081214),
+    onBackground = Color(0xFFDCECEA),
+    surface = Color(0xFF0C181A),
+    onSurface = Color(0xFFDCECEA),
+    surfaceVariant = Color(0xFF223638),
+    onSurfaceVariant = Color(0xFFAFC7C4),
+    outline = Color(0xFF7B9592),
+    outlineVariant = Color(0xFF3B5152),
+    surfaceContainerLowest = Color(0xFF050C0E),
+    surfaceContainerLow = Color(0xFF101F21),
+    surfaceContainer = Color(0xFF142628),
+    surfaceContainerHigh = Color(0xFF1A2E31),
+    surfaceContainerHighest = Color(0xFF22393C),
 )
 
 private val LightColors = lightColorScheme(
     primary = SeedTeal,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF9CF1F0),
-    onPrimaryContainer = Color(0xFF002020),
+    primaryContainer = Color(0xFFB8F3EA),
+    onPrimaryContainer = Color(0xFF00201D),
     secondary = SeedAmber,
-    onSecondary = Color.White,
-    background = Color(0xFFF4FBFA),
-    onBackground = Color(0xFF161D1D),
-    surface = Color(0xFFF4FBFA),
-    onSurface = Color(0xFF161D1D),
-    surfaceVariant = Color(0xFFDAE5E4),
-    onSurfaceVariant = Color(0xFF3F4949),
+    onSecondary = Color(0xFF3A2600),
+    secondaryContainer = Color(0xFFFFE7C2),
+    onSecondaryContainer = Color(0xFF2A1A00),
+    tertiary = Color(0xFFF26B5B),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFDAD4),
+    onTertiaryContainer = Color(0xFF410A04),
+    background = Color(0xFFF2FAF8),
+    onBackground = Color(0xFF0F1F1E),
+    surface = Color(0xFFF7FCFB),
+    onSurface = Color(0xFF0F1F1E),
+    surfaceVariant = Color(0xFFD8E9E6),
+    onSurfaceVariant = Color(0xFF4A5F5D),
+    outline = Color(0xFF7B9390),
+    outlineVariant = Color(0xFFC4D8D5),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFECF6F4),
+    surfaceContainer = Color(0xFFE6F2F0),
+    surfaceContainerHigh = Color(0xFFDEEDEA),
+    surfaceContainerHighest = Color(0xFFD6E7E4),
 )
 
 @Composable
 fun LsfgTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current

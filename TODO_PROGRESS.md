@@ -95,3 +95,14 @@
   - 备注：`MediaEntry` 新增 `localPath`；`LocalRepository` 补查 `DATA/RELATIVE_PATH/BUCKET_DISPLAY_NAME` 与 SAF `documentId` 解析完整目录地址，新增 `findFolderNameForVideo()`；`LibraryScreen` 缩略图模式下文件夹改为紧凑小图标（40dp 底框 + 22dp 图标）并去掉「文件夹」文字，列表模式在名称下方显示「目录：完整路径」，顶部新增多选（全选/取消全选/批量加入播放列表/退出），彻底移除长按删除本地文件与删除确认弹窗；`PlaylistScreen` 新增多选批量移出并保留单项移出；`HistoryScreen` 在视频名下方显示「目录：完整路径」，长路径完整换行不截断。
 - [x] 发布前验证与构建
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,209,195 字节（72.68 MB），SHA-256 `80C549EA98AAAB8A22794C47DAE98D240E49D904114377F190DEA75669F66F74`；已复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+### 2026-12-28 追加：媒体库等高文件夹卡片 + 整页滚动 + 清新活力 UI 改版
+
+- [x] 媒体库缩略图模式文件夹与视频卡片等高
+  - 备注：`MediaGridCard` 重写为 18dp 大圆角卡片：文件夹预览区改为与视频一致的 1:1 正方形（彩色渐变 + 双层半透明圆 + 46dp 文件夹图标），标题统一 `minLines=2 / maxLines=2`、元信息固定一行，使所有文件夹卡片及视频卡片高度完全一致；新增 `BrandColors.folderGradient(seed)` 按路径稳定取 5 套渐变。
+- [x] 媒体库整页滚动（横竖屏一致）
+  - 备注：`LibraryScreen` 原固定在列表上方的源选择、按文件夹/所有视频分段切换、所有视频批量操作、搜索框、当前路径、继续观看、错误提示全部抽为 `LibraryHeader`，作为 `LazyVerticalGrid` 全宽头部项 / `LazyColumn` 头部项随列表一起滚动；`TopAppBar` 保持固定；空/加载/错误状态抽为 `LibraryStatus` 并由列表项承载。
+- [x] 界面整体改版（参考 Infuse / VidHub / Nova 的圆角卡片 + 柔和渐变 + 高对比强调色）
+  - 备注：新增 `ui/theme/Brand.kt`（青绿/天蓝/琥珀/珊瑚品牌色、`brandScreenBrush()` 顶部光晕渐变、`BrandActionPill` 胶囊按钮）；`Theme.kt` 重写浅色/深色完整 Material 3 色板并补齐 `surfaceContainer*`；`SettingsStore.dynamicColor()` 默认改为 `false`、`ThemeState` 与重置默认同步为 `false`（设置页仍可手动开启动态取色）；`AppRoot` 全屏渐变背景 + 半透明底部导航 + 胶囊选中态；`LibraryScreen` 源选择/分类切换/搜索/继续观看/列表项全部改为圆角卡片与胶囊按钮；`HistoryScreen` 改为顶部渐变标题 + 圆角搜索框 + 日期分组圆点 + 渐变播放按钮卡片的播放历史列表（含进度条、目录、删除）；`PlaylistScreen` 改为胶囊播放列表选择器 + 彩色胶囊工具栏 + 渐变播放按钮卡片列表 + 空状态插画。
+- [x] 验证与构建（UI 改版）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,096,635 字节（72.57 MB），SHA-256 `09CDD955B6FDF754A17B2AF9EA14390155B3720F459D4179D25E4D574779AB3C`；已复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

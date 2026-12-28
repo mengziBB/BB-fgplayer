@@ -338,7 +338,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun resetAppearanceDefaults() {
         settings.setFpsOverlayEnabled(true)
         settings.setFpsOverlayPosition(SettingsStore.FPS_POSITION_TOP_RIGHT)
-        settings.setDynamicColor(true)
+        settings.setDynamicColor(false)
         settings.setDarkMode(0)
         ThemeState.dynamic.value = true
         ThemeState.darkMode.value = 0
@@ -346,7 +346,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 fpsOverlayEnabled = true,
                 fpsOverlayPosition = SettingsStore.FPS_POSITION_TOP_RIGHT,
-                dynamicColor = true,
+                dynamicColor = false,
                 darkMode = 0,
             )
         }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -35,16 +36,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Link
@@ -52,6 +58,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.outlined.Movie
@@ -59,6 +66,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -72,9 +80,12 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,10 +100,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,6 +120,8 @@ import com.bbfg.player.data.Playlist
 import com.bbfg.player.data.PlaylistItem
 import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.PlayerRequest
+import com.bbfg.player.ui.theme.BrandActionPill
+import com.bbfg.player.ui.theme.BrandColors
 import com.bbfg.player.util.fileExt
 import com.bbfg.player.util.findSubtitlesFor
 import com.bbfg.player.util.formatSize
@@ -202,7 +217,16 @@ fun LibraryScreen(
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text(if (multiSelectMode) "已选 ${selectedUrls.size} 项" else "媒体库") },
+            title = {
+                Text(
+                    if (multiSelectMode) "已选 ${selectedUrls.size} 项" else "媒体库",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = Color.Transparent,
+            ),
             actions = {
                 if (multiSelectMode) {
                     val allUrls = state.entries.map { it.url }.toSet()
@@ -287,323 +311,173 @@ fun LibraryScreen(
             return@Column
         }
 
-        SourceSelector(state) { vm.selectSource(it) }
-
-        // [T03] 整机视频根视图切换条：按文件夹（默认）/ 所有视频
-        if (atDeviceVideoRoot) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(
-                        selected = atFolderRoot,
-                        onClick = { vm.switchDeviceVideoMode(false) },
-                        label = { Text("按文件夹") },
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    FilterChip(
-                        selected = atAllVideosRoot,
-                        onClick = { vm.switchDeviceVideoMode(true) },
-                        label = { Text("所有视频") },
-                    )
-                }
-                if (inAllVideos) {
-                    FlowRow(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box {
-                            val targetName = playlistTargetName(playlists, addTargetId)
-                            TextButton(onClick = { showPlaylistTargets = true }) {
-                                Text("目标列表：$targetName ▾")
-                            }
-                            DropdownMenu(
-                                expanded = showPlaylistTargets,
-                                onDismissRequest = { showPlaylistTargets = false },
-                            ) {
-                                playlists.forEach { p ->
-                                    DropdownMenuItem(
-                                        text = { Text(p.name) },
-                                        onClick = {
-                                            addTargetId = p.id
-                                            showPlaylistTargets = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        TextButton(
-                            onClick = {
-                                val items = state.entries
-                                    .filter { !it.isDirectory }
-                                    .map { e ->
-                                        PlaylistItem(
-                                            title = e.name,
-                                            url = e.url,
-                                            sourceKey = state.selectedKey.orEmpty(),
-                                            size = e.size,
-                                            lastModified = e.lastModified,
-                                            durationMs = e.durationMs,
-                                        )
-                                    }
-                                if (items.isEmpty()) {
-                                    Toast.makeText(context, "当前没有可加入的视频", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val targetBefore = playlistTargetName(playlists, addTargetId)
-                                    store.addToPlaylist(addTargetId, items)
-                                    playlists = store.playlists()
-                                    val targetName = playlistTargetName(playlists, addTargetId)
-                                    Toast.makeText(
-                                        context,
-                                        "已加入 ${items.size} 个视频到「$targetName」",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                    if (targetBefore != targetName) showPlaylistTargets = false
-                                }
-                            },
-                        ) { Text("全部加入播放列表") }
-                        TextButton(
-                            enabled = state.entries.any { !it.isDirectory },
-                            onClick = {
-                                val pick = state.entries.filter { !it.isDirectory }.randomOrNull()
-                                if (pick == null) {
-                                    Toast.makeText(context, "当前没有可播放的视频", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    store.setPlaybackMode(PlaybackMode.SHUFFLE)
-                                    onPlay(
-                                        PlayerRequest(
-                                            title = pick.name,
-                                            url = pick.url,
-                                            headers = vm.headersForCurrent(),
-                                            subtitles = findSubtitlesFor(pick, state.rawEntries),
-                                            sourceKey = state.selectedKey.orEmpty(),
-                                            fromAllVideos = true,
-                                        ),
-                                    )
-                                }
-                            },
-                        ) { Text("随机播放全部") }
-                    }
-                }
-            }
-        }
-
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = { vm.setQuery(it) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            singleLine = true,
-            placeholder = { Text("在当前目录搜索") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {}),
-        )
-
-        if (state.crumbTitles.isNotEmpty()) {
-            Text(
-                text = state.crumbTitles.joinToString(" / "),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-
         val resumable = history
             .filter { it.position > 5.0 && (it.duration <= 0.0 || it.position < it.duration - 5.0) }
             .take(3)
-        if (
-            resumable.isNotEmpty() &&
-            state.crumbTitles.size <= 1 &&
-            state.query.isBlank()
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Text(
-                    "继续观看",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-                )
-                resumable.forEach { h ->
-                    ListItem(
-                        headlineContent = {
-                            Text(h.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        supportingContent = {
-                            val detail = if (h.duration > 0) {
-                                "${formatTime(h.position)} / ${formatTime(h.duration)}"
-                            } else {
-                                "继续播放"
-                            }
-                            Text(detail)
-                        },
-                        leadingContent = {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        colors = ListItemDefaults.colors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+
+        // [2026-12-28] 源选择/分类切换/搜索/路径/继续观看全部作为列表头部项，随内容一起滚动，
+        // 解决横竖屏下顶部固定区域过高、只剩下方小窗口可滑动的问题。
+        val header: @Composable () -> Unit = {
+            LibraryHeader(
+                state = state,
+                atFolderRoot = atFolderRoot,
+                atAllVideosRoot = atAllVideosRoot,
+                inAllVideos = inAllVideos,
+                resumable = resumable,
+                playlists = playlists,
+                addTargetId = addTargetId,
+                showPlaylistTargets = showPlaylistTargets,
+                onShowPlaylistTargets = { showPlaylistTargets = it },
+                onAddTargetChange = { addTargetId = it },
+                onSelectSource = { vm.selectSource(it) },
+                onSwitchDeviceVideoMode = { vm.switchDeviceVideoMode(it) },
+                onQueryChange = { vm.setQuery(it) },
+                onPlayResume = { h ->
+                    onPlay(
+                        PlayerRequest(
+                            title = h.title,
+                            url = h.url,
+                            headers = store.headersForSourceKey(h.sourceKey),
+                            subtitles = emptyList(),
+                            sourceKey = h.sourceKey,
+                            startPosition = h.position,
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onPlay(
-                                    PlayerRequest(
-                                        title = h.title,
-                                        url = h.url,
-                                        headers = store.headersForSourceKey(h.sourceKey),
-                                        subtitles = emptyList(),
-                                        sourceKey = h.sourceKey,
-                                        startPosition = h.position,
-                                    ),
-                                )
-                            },
                     )
-                }
-            }
+                },
+                onAddAllToPlaylist = {
+                    val items = state.entries
+                        .filter { !it.isDirectory }
+                        .map { e ->
+                            PlaylistItem(
+                                title = e.name,
+                                url = e.url,
+                                sourceKey = state.selectedKey.orEmpty(),
+                                size = e.size,
+                                lastModified = e.lastModified,
+                                durationMs = e.durationMs,
+                            )
+                        }
+                    if (items.isEmpty()) {
+                        Toast.makeText(context, "当前没有可加入的视频", Toast.LENGTH_SHORT).show()
+                    } else {
+                        store.addToPlaylist(addTargetId, items)
+                        playlists = store.playlists()
+                        val targetName = playlistTargetName(playlists, addTargetId)
+                        Toast.makeText(
+                            context,
+                            "已加入 ${items.size} 个视频到「$targetName」",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                onShuffleAll = {
+                    val pick = state.entries.filter { !it.isDirectory }.randomOrNull()
+                    if (pick == null) {
+                        Toast.makeText(context, "当前没有可播放的视频", Toast.LENGTH_SHORT).show()
+                    } else {
+                        store.setPlaybackMode(PlaybackMode.SHUFFLE)
+                        onPlay(
+                            PlayerRequest(
+                                title = pick.name,
+                                url = pick.url,
+                                headers = vm.headersForCurrent(),
+                                subtitles = findSubtitlesFor(pick, state.rawEntries),
+                                sourceKey = state.selectedKey.orEmpty(),
+                                fromAllVideos = true,
+                            ),
+                        )
+                    }
+                },
+                onRetry = { vm.refresh() },
+            )
         }
 
-        if (state.error != null && state.entries.isNotEmpty()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.errorContainer)
-                    .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    state.error.orEmpty(),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
+        val onEntryClick: (MediaEntry) -> Unit = { entry ->
+            if (multiSelectMode) {
+                toggleSelect(entry)
+            } else if (entry.isDirectory) {
+                vm.openDirectory(entry)
+            } else if (isPlayableMedia(entry.name)) {
+                onPlay(
+                    PlayerRequest(
+                        title = entry.name,
+                        url = entry.url,
+                        headers = vm.headersForCurrent(),
+                        subtitles = findSubtitlesFor(entry, state.rawEntries),
+                        sourceKey = state.selectedKey ?: "",
+                        fromAllVideos = inAllVideos,
+                    ),
                 )
-                TextButton(onClick = { vm.refresh() }) { Text("重试") }
+            }
+        }
+        val longPressFor: (MediaEntry) -> (() -> Unit)? = { entry ->
+            if (multiSelectMode) {
+                null
+            } else if (
+                (atFolderRoot && entry.isDeviceVideoFolder()) ||
+                (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
+            ) {
+                { longPressAction(entry) }
+            } else {
+                null
             }
         }
 
-        Box(Modifier.fillMaxSize()) {
-            when {
-                state.loading && state.entries.isEmpty() -> Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
-                state.error != null && state.entries.isEmpty() ->
-                    ErrorState(state.error!!) { vm.refresh() }
-                state.entries.isEmpty() -> Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (state.query.isNotBlank()) "没有匹配项" else "此目录为空",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                state.gridMode -> {
-                    val gridState = rememberLazyGridState()
-                    val onEntryClick: (MediaEntry) -> Unit = { entry ->
-                        if (multiSelectMode) {
-                            toggleSelect(entry)
-                        } else if (entry.isDirectory) {
-                            vm.openDirectory(entry)
-                        } else if (isPlayableMedia(entry.name)) {
-                            onPlay(
-                                PlayerRequest(
-                                    title = entry.name,
-                                    url = entry.url,
-                                    headers = vm.headersForCurrent(),
-                                    subtitles = findSubtitlesFor(entry, state.rawEntries),
-                                    sourceKey = state.selectedKey ?: "",
-                                    fromAllVideos = inAllVideos,
-                                ),
-                            )
-                        }
+        if (state.gridMode) {
+            val gridState = rememberLazyGridState()
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 150.dp),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "library-header", span = { GridItemSpan(maxLineSpan) }) { header() }
+                if (state.entries.isEmpty() || (state.loading && state.entries.isEmpty())) {
+                    item(key = "library-status", span = { GridItemSpan(maxLineSpan) }) {
+                        LibraryStatus(state = state, onRetry = { vm.refresh() })
                     }
-                    // [PATCH-07] 默认缩略图网格模式（文件夹紧凑卡片 + 视频 1:1 毛玻璃预览图）
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 150.dp),
-                        state = gridState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        gridItems(state.entries, key = { it.url }) { entry ->
-                            MediaGridCard(
-                                entry = entry,
-                                history = history,
-                                multiSelectMode = multiSelectMode,
-                                selected = entry.url in selectedUrls,
-                                onClick = { onEntryClick(entry) },
-                                onLongClick = if (multiSelectMode) {
-                                    null
-                                } else if (
-                                    (atFolderRoot && entry.isDeviceVideoFolder()) ||
-                                    (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
-                                ) {
-                                    { longPressAction(entry) }
-                                } else {
-                                    null
-                                },
-                            )
-                        }
+                } else {
+                    gridItems(state.entries, key = { it.url }) { entry ->
+                        MediaGridCard(
+                            entry = entry,
+                            history = history,
+                            multiSelectMode = multiSelectMode,
+                            selected = entry.url in selectedUrls,
+                            onClick = { onEntryClick(entry) },
+                            onLongClick = longPressFor(entry),
+                        )
                     }
                 }
-                else -> {
-                    val currentDirLabel = state.crumbTitles.joinToString(" / ").takeIf { it.isNotBlank() }
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        items(state.entries, key = { it.url }) { entry ->
-                            MediaRow(
-                                entry = entry,
-                                fallbackLocation = currentDirLabel,
-                                resolveFolderFromUri = inAllVideos,
-                                multiSelectMode = multiSelectMode,
-                                selected = entry.url in selectedUrls,
-                                onClick = {
-                                    if (multiSelectMode) {
-                                        toggleSelect(entry)
-                                    } else if (entry.isDirectory) {
-                                        vm.openDirectory(entry)
-                                    } else if (isPlayableMedia(entry.name)) {
-                                        onPlay(
-                                            PlayerRequest(
-                                                title = entry.name,
-                                                url = entry.url,
-                                                headers = vm.headersForCurrent(),
-                                                subtitles = findSubtitlesFor(entry, state.rawEntries),
-                                                sourceKey = state.selectedKey ?: "",
-                                                fromAllVideos = inAllVideos,
-                                            ),
-                                        )
-                                    }
-                                },
-                                onLongClick = if (multiSelectMode) {
-                                    null
-                                } else if (
-                                    (atFolderRoot && entry.isDeviceVideoFolder()) ||
-                                    (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
-                                ) {
-                                    { longPressAction(entry) }
-                                } else {
-                                    null
-                                },
-                            )
-                        }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 28.dp),
+            ) {
+                item(key = "library-header") { header() }
+                if (state.entries.isEmpty() || (state.loading && state.entries.isEmpty())) {
+                    item(key = "library-status") {
+                        LibraryStatus(state = state, onRetry = { vm.refresh() })
+                    }
+                } else {
+                    items(state.entries, key = { it.url }) { entry ->
+                        MediaRow(
+                            entry = entry,
+                            fallbackLocation = state.crumbTitles.joinToString(" / ").takeIf { it.isNotBlank() },
+                            resolveFolderFromUri = inAllVideos,
+                            multiSelectMode = multiSelectMode,
+                            selected = entry.url in selectedUrls,
+                            onClick = { onEntryClick(entry) },
+                            onLongClick = longPressFor(entry),
+                        )
                     }
                 }
             }
         }
     }
-
     if (showUrlDialog) {
         UrlPlayDialog(
             onDismiss = { showUrlDialog = false },
@@ -929,14 +803,352 @@ private fun UrlPlayDialog(onDismiss: () -> Unit, onPlay: (String) -> Unit) {
     )
 }
 
+/**
+ * [2026-12-28] 媒体库滚动头部：源选择、按文件夹/所有视频切换、批量操作、搜索、路径与继续观看。
+ * 作为 LazyGrid/LazyColumn 的头部 item，随列表整体滚动，不再固定占据半屏。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryHeader(
+    state: LibraryUiState,
+    atFolderRoot: Boolean,
+    atAllVideosRoot: Boolean,
+    inAllVideos: Boolean,
+    resumable: List<HistoryEntry>,
+    playlists: List<Playlist>,
+    addTargetId: String,
+    showPlaylistTargets: Boolean,
+    onShowPlaylistTargets: (Boolean) -> Unit,
+    onAddTargetChange: (String) -> Unit,
+    onSelectSource: (String) -> Unit,
+    onSwitchDeviceVideoMode: (Boolean) -> Unit,
+    onQueryChange: (String) -> Unit,
+    onPlayResume: (HistoryEntry) -> Unit,
+    onAddAllToPlaylist: () -> Unit,
+    onShuffleAll: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        SourceSelector(state, onSelectSource)
+
+        // [T03] 整机视频根视图切换：按文件夹（默认）/ 所有视频，胶囊分段控件
+        if (atFolderRoot || atAllVideosRoot) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) {
+                Row(
+                    Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(false to "按文件夹", true to "所有视频").forEach { (all, label) ->
+                        val selected = if (all) atAllVideosRoot else atFolderRoot
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) scheme.primary else Color.Transparent)
+                                .clickable { onSwitchDeviceVideoMode(all) }
+                                .padding(vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                if (all) Icons.Outlined.Movie else Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                label,
+                                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (inAllVideos) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box {
+                    val targetName = playlistTargetName(playlists, addTargetId)
+                    BrandActionPill(
+                        text = "目标列表：$targetName",
+                        icon = Icons.Filled.ArrowDropDown,
+                        onClick = { onShowPlaylistTargets(true) },
+                    )
+                    DropdownMenu(
+                        expanded = showPlaylistTargets,
+                        onDismissRequest = { onShowPlaylistTargets(false) },
+                    ) {
+                        playlists.forEach { p ->
+                            DropdownMenuItem(
+                                text = { Text(p.name) },
+                                onClick = {
+                                    onAddTargetChange(p.id)
+                                    onShowPlaylistTargets(false)
+                                },
+                            )
+                        }
+                    }
+                }
+                BrandActionPill(
+                    text = "全部加入播放列表",
+                    icon = Icons.Filled.Add,
+                    onClick = onAddAllToPlaylist,
+                )
+                BrandActionPill(
+                    text = "随机播放全部",
+                    icon = Icons.Filled.Shuffle,
+                    onClick = onShuffleAll,
+                    enabled = state.entries.any { !it.isDirectory },
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            placeholder = {
+                Text("搜索当前目录", color = scheme.onSurfaceVariant.copy(alpha = 0.8f))
+            },
+            leadingIcon = {
+                Icon(Icons.Filled.Search, contentDescription = null, tint = scheme.primary)
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {}),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = scheme.surfaceContainerHigh,
+                unfocusedContainerColor = scheme.surfaceContainerHigh,
+                disabledContainerColor = scheme.surfaceContainerHigh,
+                focusedBorderColor = scheme.primary,
+                unfocusedBorderColor = Color.Transparent,
+                disabledBorderColor = Color.Transparent,
+                focusedLeadingIconColor = scheme.primary,
+                unfocusedLeadingIconColor = scheme.primary,
+                cursorColor = scheme.primary,
+            ),
+        )
+
+        if (state.crumbTitles.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 10.dp, start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.padding(top = 2.dp).size(16.dp),
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    state.crumbTitles.joinToString(" / "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        val showResume = resumable.isNotEmpty() && state.crumbTitles.size <= 1 && state.query.isBlank()
+        if (showResume) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp, start = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(scheme.primary))
+                Spacer(Modifier.size(6.dp))
+                Text("继续观看", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    "${resumable.size} 个未看完",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                resumable.forEach { h ->
+                    val progress = if (h.duration > 0) {
+                        (h.position / h.duration).toFloat().coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = scheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth().clickable { onPlayResume(h) },
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(BrandColors.PlayGradient)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Spacer(Modifier.size(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    h.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.size(6.dp))
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp)),
+                                    color = scheme.primary,
+                                    trackColor = scheme.surfaceVariant,
+                                )
+                                Spacer(Modifier.size(4.dp))
+                                Text(
+                                    if (h.duration > 0) {
+                                        "${formatTime(h.position)} / ${formatTime(h.duration)} · ${(progress * 100).toInt()}%"
+                                    } else {
+                                        "继续播放"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+
+        if (state.error != null && state.entries.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.errorContainer,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        state.error.orEmpty(),
+                        color = scheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onRetry) { Text("重试") }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun LibraryStatus(state: LibraryUiState, onRetry: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    when {
+        state.loading && state.entries.isEmpty() -> Box(
+            Modifier.fillMaxWidth().height(240.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(color = scheme.primary)
+        }
+        state.error != null && state.entries.isEmpty() -> Box(Modifier.fillMaxWidth().height(240.dp)) {
+            ErrorState(state.error!!, onRetry)
+        }
+        else -> Column(
+            Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier.size(64.dp).clip(CircleShape).background(scheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (state.query.isNotBlank()) Icons.Filled.Search else Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                if (state.query.isNotBlank()) "没有匹配项" else "此目录为空",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (state.query.isNotBlank()) "换个关键词试试" else "返回上一级或切换媒体源看看",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun SourceSelector(state: LibraryUiState, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val current = state.sources.firstOrNull { it.key == state.selectedKey }
-    Box(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
-        TextButton(onClick = { expanded = true }) {
-            Text(current?.name ?: "选择媒体源")
-            Text(" ▽", style = MaterialTheme.typography.labelSmall)
+    val scheme = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(scheme.surfaceContainerHigh)
+                .clickable { expanded = true }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (current?.kind == SOURCE_LOCAL) Icons.Filled.Folder else Icons.Filled.Cloud,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.size(8.dp))
+            Text(
+                current?.name ?: "选择媒体源",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(Modifier.size(4.dp))
+            Icon(
+                Icons.Filled.ArrowDropDown,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             state.sources.forEach { s ->
@@ -945,6 +1157,7 @@ private fun SourceSelector(state: LibraryUiState, onSelect: (String) -> Unit) {
                         Icon(
                             if (s.kind == SOURCE_LOCAL) Icons.Filled.Folder else Icons.Filled.Cloud,
                             contentDescription = null,
+                            tint = if (s.key == state.selectedKey) scheme.primary else scheme.onSurfaceVariant,
                         )
                     },
                     text = { Text(s.name) },
@@ -971,10 +1184,18 @@ private fun VideoThumbnailBox(
             null
         }
     }
+    val scheme = MaterialTheme.colorScheme
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        scheme.primaryContainer.copy(alpha = 0.6f),
+                        scheme.surfaceVariant,
+                    ),
+                ),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         val bmp = thumb
@@ -1010,9 +1231,8 @@ private fun VideoThumbnailBox(
                     }
                 },
                 contentDescription = null,
-                tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(if (entry.isDirectory) 42.dp else 32.dp),
+                tint = if (entry.isDirectory) scheme.primary else scheme.primary.copy(alpha = 0.72f),
+                modifier = Modifier.size(if (entry.isDirectory) 42.dp else 36.dp),
             )
         }
     }
@@ -1056,14 +1276,15 @@ private fun MediaGridCard(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val progress = entryProgress(entry, history)
     val finished = entryFinished(entry, history)
-    val cardShape = RoundedCornerShape(12.dp)
+    val cardShape = RoundedCornerShape(18.dp)
     val cardModifier = Modifier
         .fillMaxWidth()
         .then(
             if (multiSelectMode && selected) {
-                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape)
+                Modifier.border(2.dp, scheme.primary, cardShape)
             } else {
                 Modifier
             },
@@ -1072,60 +1293,69 @@ private fun MediaGridCard(
     Card(
         modifier = cardModifier,
         shape = cardShape,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (multiSelectMode && selected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                scheme.primaryContainer.copy(alpha = 0.6f)
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                scheme.surfaceContainerHigh
             },
         ),
     ) {
         if (entry.isDirectory) {
-            // [2026-12-28] 缩略图模式下的文件夹改为紧凑小图标（约原尺寸 1/4 面积），并去掉多余的「文件夹」文字
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            // [2026-12-28] 文件夹改为与视频卡片一致的 1:1 预览区 + 两行标题 + 元信息，
+            // 所有卡片高度统一；渐变底色让媒体库更清新有活力。
+            Column(Modifier.padding(8.dp)) {
                 Box(
                     Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(BrandColors.folderGradient(entry.url))),
                     contentAlignment = Alignment.Center,
                 ) {
+                    Box(
+                        Modifier.size(92.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)),
+                    )
+                    Box(
+                        Modifier.size(60.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)),
+                    )
                     Icon(
                         Icons.Filled.Folder,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
+                        tint = Color.White,
+                        modifier = Modifier.size(46.dp),
                     )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        entry.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (entry.size > 0) {
-                        Text(
-                            formatSize(entry.size),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (multiSelectMode) {
+                        Checkbox(
+                            checked = selected,
+                            onCheckedChange = { onClick() },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = Color.White,
+                                uncheckedColor = Color.White,
+                                checkmarkColor = BrandColors.Teal,
+                            ),
+                            modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
                         )
                     }
                 }
-                if (multiSelectMode) {
-                    Checkbox(
-                        checked = selected,
-                        onCheckedChange = { onClick() },
-                    )
-                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    entry.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (entry.size > 0) formatSize(entry.size) else " ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         } else {
             Column(Modifier.padding(8.dp)) {
@@ -1133,7 +1363,8 @@ private fun MediaGridCard(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1f),
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(14.dp)),
                 ) {
                     VideoThumbnailBox(
                         entry = entry,
@@ -1145,28 +1376,39 @@ private fun MediaGridCard(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .height(3.dp),
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)),
                             trackColor = Color.Black.copy(alpha = 0.35f),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = scheme.primary,
                         )
                     }
                     if (multiSelectMode) {
-                        Checkbox(
-                            checked = selected,
-                            onCheckedChange = { onClick() },
-                            modifier = Modifier
+                        Box(
+                            Modifier
                                 .align(Alignment.TopStart)
-                                .padding(2.dp),
-                        )
+                                .padding(6.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.92f)),
+                        ) {
+                            Checkbox(
+                                checked = selected,
+                                onCheckedChange = { onClick() },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = scheme.primary,
+                                    uncheckedColor = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    checkmarkColor = Color.White,
+                                ),
+                            )
+                        }
                     }
                     if (finished) {
                         Box(
                             Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(50))
                                 .background(Color.Black.copy(alpha = 0.72f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 "已看完",
@@ -1176,31 +1418,33 @@ private fun MediaGridCard(
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     entry.name,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 2,
+                    minLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(2.dp))
                 val sub = listOfNotNull(
                     fileExt(entry.name).uppercase().ifBlank { null },
                     formatSize(entry.size).ifBlank { null },
                     if (entry.durationMs > 0L) formatTime(entry.durationMs / 1000.0) else null,
                 ).joinToString(" · ")
-                if (sub.isNotBlank()) {
-                    Text(
-                        sub,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    sub.ifBlank { " " },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
+
 
 // [PATCH-08] 列表模式改为纯文字展示（名称 + 目录地址 + 类型/大小/日期），不显示缩略图
 private fun formatEntryDate(raw: String): String {
@@ -1226,6 +1470,7 @@ private fun MediaRow(
     onLongClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     var resolvedFolder by remember(entry.url, resolveFolderFromUri) { mutableStateOf<String?>(null) }
     LaunchedEffect(entry.url, entry.localPath, resolveFolderFromUri) {
         resolvedFolder = if (entry.localPath.isBlank() && resolveFolderFromUri && !entry.isDirectory) {
@@ -1236,59 +1481,123 @@ private fun MediaRow(
     }
     val locationLabel = (entry.localPath.takeIf { it.isNotBlank() } ?: resolvedFolder ?: fallbackLocation)
         ?.takeIf { it.isNotBlank() }
-    ListItem(
-        headlineContent = {
-            Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        supportingContent = {
-            val date = formatEntryDate(entry.lastModified).ifBlank { null }
-            val sub = if (entry.isDirectory) {
-                listOfNotNull(
-                    formatSize(entry.size).ifBlank { null },
-                    date,
-                ).joinToString(" · ")
-            } else {
-                listOfNotNull(
-                    fileExt(entry.name).uppercase().ifBlank { null },
-                    formatSize(entry.size).ifBlank { null },
-                    if (entry.durationMs > 0L) formatTime(entry.durationMs / 1000.0) else null,
-                    date,
-                ).joinToString(" · ")
-            }
-            Column {
-                locationLabel?.let { dir ->
-                    Text(
-                        "目录：$dir",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        leadingContent = if (multiSelectMode) {
-            {
+    val shape = RoundedCornerShape(16.dp)
+    val isSelected = multiSelectMode && selected
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .then(if (isSelected) Modifier.border(2.dp, scheme.primary, shape) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = shape,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) scheme.primaryContainer.copy(alpha = 0.6f) else scheme.surfaceContainerHigh,
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (multiSelectMode) {
                 Checkbox(
                     checked = selected,
                     onCheckedChange = { onClick() },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = scheme.primary,
+                        checkmarkColor = scheme.onPrimary,
+                    ),
                 )
-            }
-        } else {
-            null
-        },
-        colors = ListItemDefaults.colors(
-            containerColor = if (multiSelectMode && selected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                Spacer(Modifier.size(6.dp))
             } else {
-                MaterialTheme.colorScheme.surface
-            },
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-    )
-    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                Box(
+                    Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (entry.isDirectory) {
+                                Brush.linearGradient(BrandColors.folderGradient(entry.url))
+                            } else {
+                                Brush.linearGradient(BrandColors.videoGradient(entry.url))
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        when {
+                            entry.isDirectory -> Icons.Filled.Folder
+                            isVideoFile(entry.name) -> Icons.Outlined.Movie
+                            isAudioFile(entry.name) -> Icons.Filled.MusicNote
+                            else -> Icons.Filled.InsertDriveFile
+                        },
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.size(10.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    entry.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                locationLabel?.let { dir ->
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(
+                            Icons.Filled.FolderOpen,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.padding(top = 2.dp).size(13.dp),
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text(
+                            "目录：$dir",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                val date = formatEntryDate(entry.lastModified).ifBlank { null }
+                val sub = if (entry.isDirectory) {
+                    listOfNotNull(
+                        formatSize(entry.size).ifBlank { null },
+                        date,
+                    ).joinToString(" · ")
+                } else {
+                    listOfNotNull(
+                        fileExt(entry.name).uppercase().ifBlank { null },
+                        formatSize(entry.size).ifBlank { null },
+                        if (entry.durationMs > 0L) formatTime(entry.durationMs / 1000.0) else null,
+                        date,
+                    ).joinToString(" · ")
+                }
+                if (sub.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.size(4.dp))
+            Icon(
+                if (entry.isDirectory) Icons.Filled.ChevronRight else Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = if (entry.isDirectory) scheme.onSurfaceVariant else scheme.primary,
+                modifier = Modifier.size(if (entry.isDirectory) 24.dp else 26.dp),
+            )
+        }
+    }
 }
+
 
 @Composable
 private fun EmptySources(onOpenSettings: () -> Unit, onPlayUrl: () -> Unit) {

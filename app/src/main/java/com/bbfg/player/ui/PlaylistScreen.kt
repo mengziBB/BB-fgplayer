@@ -1,6 +1,7 @@
 package com.bbfg.player.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,8 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -22,22 +26,24 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +52,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bbfg.player.LsfgApp
@@ -55,6 +65,8 @@ import com.bbfg.player.data.Playlist
 import com.bbfg.player.data.PlaylistItem
 import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.PlayerRequest
+import com.bbfg.player.ui.theme.BrandActionPill
+import com.bbfg.player.ui.theme.BrandColors
 import com.bbfg.player.util.formatSize
 import com.bbfg.player.util.formatTime
 
@@ -105,7 +117,16 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text(if (multiSelectMode) "已选 ${selectedUrls.size} 项" else "播放列表") },
+            title = {
+                Text(
+                    if (multiSelectMode) "已选 ${selectedUrls.size} 项" else "播放列表",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = Color.Transparent,
+            ),
             actions = {
                 if (multiSelectMode) {
                     val allUrls = selected?.items?.map { it.url }?.toSet().orEmpty()
@@ -162,7 +183,8 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
             return@Column
         }
 
-        // 当前播放列表切换
+        val scheme = MaterialTheme.colorScheme
+        // 当前播放列表切换（胶囊卡片）
         Row(
             Modifier
                 .fillMaxWidth()
@@ -170,9 +192,35 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f)) {
-                TextButton(onClick = { menuExpanded = true }) {
-                    Text(selected.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "切换播放列表")
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(scheme.primaryContainer.copy(alpha = 0.75f))
+                        .clickable { menuExpanded = true }
+                        .padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.QueueMusic,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        selected.name,
+                        color = scheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        contentDescription = "切换播放列表",
+                        tint = scheme.onPrimaryContainer,
+                    )
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     playlists.forEach { p ->
@@ -186,101 +234,171 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                     }
                 }
             }
+            Spacer(Modifier.size(8.dp))
             Text(
                 "${selected.items.size} 个视频",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
             )
         }
 
-        // 列表工具栏
+        // 列表工具栏：柔和胶囊操作
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
+            BrandActionPill(
+                text = "顺序播放",
+                icon = Icons.Filled.Sort,
                 enabled = selected.items.isNotEmpty(),
                 onClick = {
-                    val first = selected.items.firstOrNull() ?: return@TextButton
-                    store.setPlaybackMode(PlaybackMode.SEQUENTIAL)
-                    onPlay(requestFor(first, selected.id))
+                    val first = selected.items.firstOrNull()
+                    if (first != null) {
+                        store.setPlaybackMode(PlaybackMode.SEQUENTIAL)
+                        onPlay(requestFor(first, selected.id))
+                    }
                 },
-            ) {
-                Icon(Icons.Filled.Sort, contentDescription = null)
-                Spacer(Modifier.padding(2.dp))
-                Text("顺序播放全部")
-            }
-            TextButton(
+                containerColor = scheme.primary,
+                contentColor = scheme.onPrimary,
+            )
+            BrandActionPill(
+                text = "随机播放",
+                icon = Icons.Filled.Shuffle,
                 enabled = selected.items.isNotEmpty(),
                 onClick = {
-                    val pick = selected.items.randomOrNull() ?: return@TextButton
-                    store.setPlaybackMode(PlaybackMode.SHUFFLE)
-                    onPlay(requestFor(pick, selected.id))
+                    val pick = selected.items.randomOrNull()
+                    if (pick != null) {
+                        store.setPlaybackMode(PlaybackMode.SHUFFLE)
+                        onPlay(requestFor(pick, selected.id))
+                    }
                 },
-            ) {
-                Icon(Icons.Filled.Shuffle, contentDescription = null)
-                Spacer(Modifier.padding(2.dp))
-                Text("随机播放全部")
-            }
-            TextButton(
+            )
+            BrandActionPill(
+                text = "清空",
+                icon = Icons.Filled.DeleteSweep,
                 enabled = selected.items.isNotEmpty(),
                 onClick = { showClearConfirm = true },
-            ) {
-                Icon(Icons.Filled.DeleteSweep, contentDescription = null)
-                Spacer(Modifier.padding(2.dp))
-                Text("清空")
-            }
+                contentColor = scheme.tertiary,
+            )
         }
 
         if (selected.items.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(
+                    Modifier.size(84.dp).clip(CircleShape).background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.QueueMusic,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+                Spacer(Modifier.size(16.dp))
                 Text(
-                    "播放列表为空。\n可在媒体库使用多选批量加入，或长按本地视频选择「加入播放列表」。",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "播放列表为空",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    "可在媒体库使用多选批量加入，或长按本地视频选择「加入播放列表」。",
+                    color = scheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(24.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 28.dp),
             ) {
                 itemsIndexed(selected.items, key = { _, item -> item.url }) { index, item ->
                     val checked = item.url in selectedUrls
                     val toggleSelect = {
                         selectedUrls = if (checked) selectedUrls - item.url else selectedUrls + item.url
                     }
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                "${index + 1}. ${item.title}",
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        supportingContent = {
-                            val sub = listOfNotNull(
-                                item.sourceKey.takeIf { it.isNotBlank() }?.let { "来源：$it" },
-                                formatSize(item.size).ifBlank { null },
-                                if (item.durationMs > 0L) formatTime(item.durationMs / 1000.0) else null,
-                            ).joinToString(" · ")
-                            if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        leadingContent = {
+                    val sub = listOfNotNull(
+                        item.sourceKey.takeIf { it.isNotBlank() }?.let { "来源：$it" },
+                        formatSize(item.size).ifBlank { null },
+                        if (item.durationMs > 0L) formatTime(item.durationMs / 1000.0) else null,
+                    ).joinToString(" · ")
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clickable {
+                                if (multiSelectMode) {
+                                    toggleSelect()
+                                } else {
+                                    onPlay(requestFor(item, selected.id))
+                                }
+                            },
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (multiSelectMode && checked) {
+                                scheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                scheme.surfaceContainerHigh
+                            },
+                        ),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             if (multiSelectMode) {
                                 Checkbox(
                                     checked = checked,
                                     onCheckedChange = { toggleSelect() },
                                 )
+                                Spacer(Modifier.size(6.dp))
                             } else {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Box(
+                                    Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(BrandColors.PlayGradient)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                Spacer(Modifier.size(10.dp))
                             }
-                        },
-                        trailingContent = {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "${index + 1}. ${item.title}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (sub.isNotBlank()) {
+                                    Spacer(Modifier.size(2.dp))
+                                    Text(
+                                        sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                             if (!multiSelectMode) {
                                 IconButton(
                                     onClick = {
@@ -289,21 +407,15 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                                         Toast.makeText(context, "已从「${selected.name}」移出", Toast.LENGTH_SHORT).show()
                                     },
                                 ) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "移出播放列表")
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = "移出播放列表",
+                                        tint = scheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (multiSelectMode) {
-                                    toggleSelect()
-                                } else {
-                                    onPlay(requestFor(item, selected.id))
-                                }
-                            },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                        }
+                    }
                 }
             }
         }
