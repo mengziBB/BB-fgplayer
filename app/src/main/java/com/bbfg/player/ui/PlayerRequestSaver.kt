@@ -28,6 +28,9 @@ val PlayerRequestSaver: Saver<PlayerRequest?, Any> = listSaver(
                 out += sub.external.toString()
                 out += sub.url
             }
+            // [PLAYLIST] 尾部追加 playlistId / fromAllVideos，旧记录无此两项时按默认值恢复
+            out += req.playlistId ?: ""
+            out += req.fromAllVideos.toString()
             out
         }
     },
@@ -50,6 +53,8 @@ val PlayerRequestSaver: Saver<PlayerRequest?, Any> = listSaver(
                 }
                 index += 5
             }
+            val playlistId = list.getOrNull(index)?.toString()?.takeIf { it.isNotEmpty() }
+            val fromAllVideos = list.getOrNull(index + 1)?.toString()?.toBooleanStrictOrNull() ?: false
             PlayerRequest(
                 title = list[0].toString(),
                 url = list[1].toString(),
@@ -57,6 +62,8 @@ val PlayerRequestSaver: Saver<PlayerRequest?, Any> = listSaver(
                 subtitles = subs,
                 sourceKey = list[2].toString(),
                 startPosition = list[3].toString().toDoubleOrNull() ?: 0.0,
+                playlistId = playlistId,
+                fromAllVideos = fromAllVideos,
             )
         }
     },

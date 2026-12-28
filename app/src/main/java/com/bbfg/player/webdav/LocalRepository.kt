@@ -21,6 +21,8 @@ object LocalRepository {
     const val DEVICE_VIDEOS_URI = "mediastore://video"
     // [PATCH-07] 整机视频按文件夹分类的虚拟目录前缀
     const val DEVICE_VIDEOS_BUCKET_PREFIX = "mediastore://video/bucket/"
+    // [T03] 整机视频「所有视频」扁平视图虚拟地址
+    const val DEVICE_VIDEOS_ALL_URI = "mediastore://video/all"
 
     private val thumbCache = object : LruCache<String, Bitmap>(80) {}
 
@@ -33,10 +35,11 @@ object LocalRepository {
     )
 
     suspend fun scanDeviceVideosByUrl(context: Context, url: String): List<MediaEntry> =
-        if (url.startsWith(DEVICE_VIDEOS_BUCKET_PREFIX)) {
-            listDeviceVideosInBucket(context, url.removePrefix(DEVICE_VIDEOS_BUCKET_PREFIX))
-        } else {
-            listDeviceVideoFolders(context)
+        when {
+            url == DEVICE_VIDEOS_ALL_URI -> scanDeviceVideos(context)
+            url.startsWith(DEVICE_VIDEOS_BUCKET_PREFIX) ->
+                listDeviceVideosInBucket(context, url.removePrefix(DEVICE_VIDEOS_BUCKET_PREFIX))
+            else -> listDeviceVideoFolders(context)
         }
 
     // [PATCH-07] 按 MediaStore 所在文件夹分组显示整机视频
@@ -106,6 +109,7 @@ object LocalRepository {
                 MediaStore.Video.Media.DISPLAY_NAME,
                 MediaStore.Video.Media.SIZE,
                 MediaStore.Video.Media.DATE_MODIFIED,
+                MediaStore.Video.Media.DURATION,
             )
             val selection = "${MediaStore.Video.Media.BUCKET_ID} = ?"
             val selectionArgs = arrayOf(bucketId)
@@ -121,11 +125,13 @@ object LocalRepository {
                 val nameIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                 val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+                val durIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
                 while (c.moveToNext()) {
                     val id = c.getLong(idIdx)
                     val name = c.getString(nameIdx) ?: "video_$id"
                     val size = c.getLong(sizeIdx)
                     val modified = c.getLong(modIdx) * 1000L
+                    val duration = if (durIdx >= 0 && !c.isNull(durIdx)) c.getLong(durIdx) else 0L
                     val contentUri = ContentUris.withAppendedId(collection, id)
                     out.add(
                         MediaEntry(
@@ -134,6 +140,7 @@ object LocalRepository {
                             isDirectory = false,
                             size = size,
                             lastModified = modified.toString(),
+                            durationMs = duration,
                         ),
                     )
                 }
@@ -193,6 +200,7 @@ object LocalRepository {
                 MediaStore.Video.Media.DISPLAY_NAME,
                 MediaStore.Video.Media.SIZE,
                 MediaStore.Video.Media.DATE_MODIFIED,
+                MediaStore.Video.Media.DURATION,
             )
             val out = ArrayList<MediaEntry>()
             context.contentResolver.query(
@@ -206,11 +214,13 @@ object LocalRepository {
                 val nameIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                 val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+                val durIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
                 while (c.moveToNext()) {
                     val id = c.getLong(idIdx)
                     val name = c.getString(nameIdx) ?: "video_$id"
                     val size = c.getLong(sizeIdx)
                     val modified = c.getLong(modIdx) * 1000L
+                    val duration = if (durIdx >= 0 && !c.isNull(durIdx)) c.getLong(durIdx) else 0L
                     val contentUri = ContentUris.withAppendedId(collection, id)
                     out.add(
                         MediaEntry(
@@ -219,6 +229,7 @@ object LocalRepository {
                             isDirectory = false,
                             size = size,
                             lastModified = modified.toString(),
+                            durationMs = duration,
                         ),
                     )
                 }

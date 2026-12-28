@@ -20,6 +20,7 @@ import android.util.Log
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import com.bbfg.player.data.AudioTrack
+import com.bbfg.player.data.ChapterItem
 import com.bbfg.player.data.CustomMacro
 import com.bbfg.player.data.FrameGenConfig
 import com.bbfg.player.data.SubtitleTrack
@@ -289,6 +290,7 @@ object MpvController {
             observe("video-params/w", MPVLib.MpvFormat.MPV_FORMAT_INT64)
             observe("video-params/h", MPVLib.MpvFormat.MPV_FORMAT_INT64)
             observe("video-params/rotate", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+            observe("chapter", MPVLib.MpvFormat.MPV_FORMAT_INT64)
             logEffectiveOptions()
             initialized = true
         }
@@ -1455,6 +1457,152 @@ object MpvController {
         }
     }
 
+    // ---------------- [T05] 画面比例 / 外挂字幕音轨 / 音量增益 / 字幕进阶 / AB 循环 / 逐帧 / 章节 ----------------
+    fun setAspectMode(mode: String) {
+        val m = mode.ifBlank { "fit" }
+        _state.update { it.copy(aspectMode = m) }
+        if (!initialized) return
+        runCatching {
+            when (m) {
+                "fill" -> {
+                    mpvCore.setPropertyDouble("panscan", 1.0)
+                    mpvCore.setPropertyString("keepaspect", "yes")
+                    mpvCore.setPropertyString("video-aspect-override", "-1")
+                }
+                "stretch" -> {
+                    mpvCore.setPropertyDouble("panscan", 0.0)
+                    mpvCore.setPropertyString("keepaspect", "no")
+                    mpvCore.setPropertyString("video-aspect-override", "-1")
+                }
+                "16:9" -> {
+                    mpvCore.setPropertyDouble("panscan", 0.0)
+                    mpvCore.setPropertyString("keepaspect", "yes")
+                    mpvCore.setPropertyString("video-aspect-override", "16:9")
+                }
+                "4:3" -> {
+                    mpvCore.setPropertyDouble("panscan", 0.0)
+                    mpvCore.setPropertyString("keepaspect", "yes")
+                    mpvCore.setPropertyString("video-aspect-override", "4:3")
+                }
+                else -> {
+                    mpvCore.setPropertyDouble("panscan", 0.0)
+                    mpvCore.setPropertyString("keepaspect", "yes")
+                    mpvCore.setPropertyString("video-aspect-override", "-1")
+                }
+            }
+        }.onFailure { Log.e(TAG, "setAspectMode failed: $m", it) }
+    }
+
+    fun addExternalSubtitle(pathOrUri: String): Boolean {
+        if (!initialized) return false
+        return runCatching {
+            mpvCore.command(arrayOf("sub-add", pathOrUri, "select"))
+            refreshTracks()
+            true
+        }.onFailure { Log.e(TAG, "sub-add failed", it) }.getOrDefault(false)
+    }
+
+    fun addExternalAudio(pathOrUri: String): Boolean {
+        if (!initialized) return false
+        return runCatching {
+            mpvCore.command(arrayOf("audio-add", pathOrUri, "select"))
+            refreshTracks()
+            true
+        }.onFailure { Log.e(TAG, "audio-add failed", it) }.getOrDefault(false)
+    }
+
+    fun setVolumeGain(percent: Int) {
+        _state.update { it.copy(volume = percent.coerceIn(100, 200).toDouble()) }
+        if (!initialized) return
+        runCatching {
+            // mpv 默认 volume-max=130，先放宽上限才能做到 200% 软件增益
+            mpvCore.setPropertyDouble("volume-max", 200.0)
+            mpvCore.setPropertyDouble("volume", percent.coerceIn(100, 200).toDouble())
+        }.onFailure { Log.e(TAG, "setVolumeGain failed", it) }
+    }
+
+    fun setSubPos(pos: Int) {
+        val v = pos.coerceIn(0, 100)
+        _state.update { it.copy(subPos = v) }
+        if (!initialized) return
+        runCatching { mpvCore.setPropertyInt("sub-pos", v) }
+            .onFailure { Log.e(TAG, "setSubPos failed", it) }
+    }
+
+    fun setSubCodepage(codepage: String) {
+        val v = codepage.ifBlank { "auto" }
+        _state.update { it.copy(subCodepage = v) }
+        if (!initialized) return
+        runCatching { mpvCore.setPropertyString("sub-codepage", v) }
+            .onFailure { Log.e(TAG, "setSubCodepage failed", it) }
+    }
+
+    fun setSecondarySubtitle(sid: String) {
+        val v = sid.ifBlank { "no" }
+        _state.update { it.copy(secondarySubId = v) }
+        if (!initialized) return
+        runCatching { mpvCore.setPropertyString("secondary-sid", v) }
+            .onFailure { Log.e(TAG, "setSecondarySubtitle failed", it) }
+    }
+
+    fun setAbLoopA() {
+        val pos = _state.value.position
+        _state.update { it.copy(abLoopA = pos) }
+        if (!initialized) return
+        runCatching { mpvCore.setPropertyString("ab-loop-a", pos.toString()) }
+            .onFailure { Log.e(TAG, "setAbLoopA failed", it) }
+    }
+
+    fun setAbLoopB() {
+        val pos = _state.value.position
+        _state.update { it.copy(abLoopB = pos) }
+        if (!initialized) return
+        runCatching { mpvCore.setPropertyString("ab-loop-b", pos.toString()) }
+            .onFailure { Log.e(TAG, "setAbLoopB failed", it) }
+    }
+
+    fun clearAbLoop() {
+        _state.update { it.copy(abLoopA = null, abLoopB = null) }
+        if (!initialized) return
+        runCatching {
+            mpvCore.setPropertyString("ab-loop-a", "no")
+            mpvCore.setPropertyString("ab-loop-b", "no")
+        }.onFailure { Log.e(TAG, "clearAbLoop failed", it) }
+    }
+
+    fun frameStepForward() {
+        if (!initialized) return
+        runCatching { mpvCore.command(arrayOf("frame-step")) }
+            .onFailure { Log.e(TAG, "frame-step failed", it) }
+    }
+
+    fun frameStepBackward() {
+        if (!initialized) return
+        runCatching { mpvCore.command(arrayOf("frame-back-step")) }
+            .onFailure { Log.e(TAG, "frame-back-step failed", it) }
+    }
+
+    fun refreshChapters() {
+        if (!initialized) return
+        runCatching {
+            val count = propInt("chapter-list/count") ?: 0
+            val list = ArrayList<ChapterItem>(count)
+            for (i in 0 until count) {
+                val time = propStr("chapter-list/$i/time")?.toDoubleOrNull() ?: 0.0
+                val title = propStr("chapter-list/$i/title").orEmpty().ifBlank { "章节 ${i + 1}" }
+                list.add(ChapterItem(index = i, title = title, timeSec = time))
+            }
+            val current = propInt("chapter") ?: -1
+            _state.update { it.copy(chapters = list, currentChapter = current) }
+        }.onFailure { Log.e(TAG, "refreshChapters failed", it) }
+    }
+
+    fun seekToChapter(index: Int) {
+        if (!initialized) return
+        runCatching { mpvCore.setPropertyInt("chapter", index) }
+            .onFailure { Log.e(TAG, "seekToChapter failed", it) }
+    }
+
     fun runCommand(line: String) {
         val argv = MpvCommandParser.parse(line)
         if (argv.isNotEmpty()) {
@@ -1501,6 +1649,7 @@ object MpvController {
                 DiagLog.log("event", "FILE_LOADED")
                 _state.update { it.copy(playing = true, error = null) }
                 refreshTracks()
+                refreshChapters()
                 addPendingSubtitles()
                 val resumeAt = pendingStartPosition
                 pendingStartPosition = 0.0
@@ -1679,6 +1828,9 @@ object MpvController {
             }
             "video-params/rotate" -> (value as? Long)?.let { v ->
                 _state.update { it.copy(videoRotation = v.toInt()) }
+            }
+            "chapter" -> (value as? Long)?.let { v ->
+                _state.update { it.copy(currentChapter = v.toInt()) }
             }
             else -> Unit
         }

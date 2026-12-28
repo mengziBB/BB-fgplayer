@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import okhttp3.Credentials
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -460,6 +461,186 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_TRACK_MEMORY, root.toString()).apply()
     }
 
+    // ---------------- [PLAYLIST] 播放模式 / 播放列表 ----------------
+    fun playbackMode(): PlaybackMode {
+        val raw = prefs.getString(KEY_PLAYBACK_MODE, PlaybackMode.SEQUENTIAL.name)
+        return runCatching { PlaybackMode.valueOf(raw ?: "") }.getOrDefault(PlaybackMode.SEQUENTIAL)
+    }
+
+    fun setPlaybackMode(mode: PlaybackMode) {
+        prefs.edit().putString(KEY_PLAYBACK_MODE, mode.name).apply()
+    }
+
+    fun playlists(): List<Playlist> {
+        val raw = prefs.getString(KEY_PLAYLISTS, null)
+        val parsed = if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val itemsArr = o.optJSONArray("items") ?: JSONArray()
+                    val items = (0 until itemsArr.length()).mapNotNull { j ->
+                        val io = itemsArr.optJSONObject(j) ?: return@mapNotNull null
+                        PlaylistItem(
+                            title = io.optString("title"),
+                            url = io.optString("url"),
+                            sourceKey = io.optString("sourceKey"),
+                            size = io.optLong("size", 0L),
+                            lastModified = io.optString("lastModified"),
+                            durationMs = io.optLong("durationMs", 0L),
+                        )
+                    }
+                    Playlist(
+                        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        name = o.optString("name").ifBlank { DEFAULT_PLAYLIST_NAME },
+                        items = items,
+                        updatedAt = o.optLong("updatedAt", 0L),
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+        if (parsed.isNotEmpty()) return parsed
+        val fallback = Playlist(id = DEFAULT_PLAYLIST_ID, name = DEFAULT_PLAYLIST_NAME)
+        savePlaylists(listOf(fallback))
+        return listOf(fallback)
+    }
+
+    fun savePlaylists(list: List<Playlist>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            val itemsArr = JSONArray()
+            p.items.forEach { item ->
+                itemsArr.put(
+                    JSONObject().apply {
+                        put("title", item.title)
+                        put("url", item.url)
+                        put("sourceKey", item.sourceKey)
+                        put("size", item.size)
+                        put("lastModified", item.lastModified)
+                        put("durationMs", item.durationMs)
+                    },
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("updatedAt", p.updatedAt)
+                    put("items", itemsArr)
+                },
+            )
+        }
+        prefs.edit().putString(KEY_PLAYLISTS, arr.toString()).apply()
+    }
+
+    fun createPlaylist(name: String): Playlist {
+        val list = playlists().toMutableList()
+        val clean = name.trim().ifBlank { "播放列表 ${list.size + 1}" }
+        val created = Playlist(
+            id = UUID.randomUUID().toString(),
+            name = clean,
+            items = emptyList(),
+            updatedAt = System.currentTimeMillis(),
+        )
+        list += created
+        savePlaylists(list)
+        return created
+    }
+
+    fun renamePlaylist(id: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        savePlaylists(
+            playlists().map {
+                if (it.id == id) it.copy(name = clean, updatedAt = System.currentTimeMillis()) else it
+            },
+        )
+    }
+
+    fun deletePlaylist(id: String) {
+        val list = playlists()
+        if (list.size <= 1) {
+            // 禁止删到 0 个：删除最后一个时保留/恢复 default 列表
+            if (list.firstOrNull()?.id != DEFAULT_PLAYLIST_ID) {
+                savePlaylists(listOf(Playlist(id = DEFAULT_PLAYLIST_ID, name = DEFAULT_PLAYLIST_NAME)))
+            }
+            return
+        }
+        val remaining = list.filterNot { it.id == id }
+        savePlaylists(
+            if (remaining.isEmpty()) {
+                listOf(Playlist(id = DEFAULT_PLAYLIST_ID, name = DEFAULT_PLAYLIST_NAME))
+            } else {
+                remaining
+            },
+        )
+    }
+
+    fun addToPlaylist(playlistId: String?, items: List<PlaylistItem>) {
+        if (items.isEmpty()) return
+        val list = playlists().toMutableList()
+        val targetId = playlistId?.takeIf { id -> list.any { it.id == id } } ?: list.first().id
+        val idx = list.indexOfFirst { it.id == targetId }
+        if (idx < 0) return
+        val existing = list[idx].items.toMutableList()
+        val known = existing.map { it.url }.toMutableSet()
+        items.forEach { item ->
+            if (item.url.isNotBlank() && known.add(item.url)) existing += item
+        }
+        list[idx] = list[idx].copy(items = existing, updatedAt = System.currentTimeMillis())
+        savePlaylists(list)
+    }
+
+    fun removeFromPlaylist(playlistId: String, url: String) {
+        savePlaylists(
+            playlists().map { p ->
+                if (p.id == playlistId) {
+                    p.copy(
+                        items = p.items.filterNot { it.url == url },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    p
+                }
+            },
+        )
+    }
+
+    fun clearPlaylist(playlistId: String) {
+        savePlaylists(
+            playlists().map { p ->
+                if (p.id == playlistId) {
+                    p.copy(items = emptyList(), updatedAt = System.currentTimeMillis())
+                } else {
+                    p
+                }
+            },
+        )
+    }
+
+    // ---------------- [PLAYER-GAINS] 软件音量增益 / 字幕位置与编码 / 跳过片头 ----------------
+    fun volumeGain(): Int = prefs.getInt(KEY_DEFAULT_VOLUME_GAIN, 100).coerceIn(100, 200)
+    fun setVolumeGain(v: Int) {
+        prefs.edit().putInt(KEY_DEFAULT_VOLUME_GAIN, v.coerceIn(100, 200)).apply()
+    }
+
+    fun subPos(): Int = prefs.getInt(KEY_SUB_POS, 100).coerceIn(0, 100)
+    fun setSubPos(v: Int) {
+        prefs.edit().putInt(KEY_SUB_POS, v.coerceIn(0, 100)).apply()
+    }
+
+    fun subCodepage(): String = prefs.getString(KEY_SUB_CODEPAGE, "auto") ?: "auto"
+    fun setSubCodepage(v: String) {
+        prefs.edit().putString(KEY_SUB_CODEPAGE, v.ifBlank { "auto" }).apply()
+    }
+
+    fun skipIntroSec(): Int = prefs.getInt(KEY_SKIP_INTRO_SEC, 85).coerceIn(5, 300)
+    fun setSkipIntroSec(v: Int) {
+        prefs.edit().putInt(KEY_SKIP_INTRO_SEC, v.coerceIn(5, 300)).apply()
+    }
+
     // ---------------- Theme ----------------
     fun dynamicColor(): Boolean = prefs.getBoolean(KEY_DYNAMIC, true)
     fun setDynamicColor(v: Boolean) = prefs.edit().putBoolean(KEY_DYNAMIC, v).apply()
@@ -537,6 +718,14 @@ class SettingsStore(context: Context) {
         const val ORIENTATION_PORTRAIT = "portrait"
         private const val KEY_DYNAMIC = "dynamic_color"
         private const val KEY_DARK = "dark_mode"
+        private const val KEY_PLAYBACK_MODE = "playback_mode"
+        private const val KEY_PLAYLISTS = "playlists"
+        private const val KEY_DEFAULT_VOLUME_GAIN = "volume_gain"
+        private const val KEY_SUB_POS = "sub_pos"
+        private const val KEY_SUB_CODEPAGE = "sub_codepage"
+        private const val KEY_SKIP_INTRO_SEC = "skip_intro_sec"
+        const val DEFAULT_PLAYLIST_ID = "default"
+        const val DEFAULT_PLAYLIST_NAME = "默认播放列表"
 
         fun defaultMacros(): List<CustomMacro> = listOf(
             CustomMacro(

@@ -9,4 +9,6 @@ data class PlayerRequest(
     val subtitles: List<SubtitleTrack>,
     val sourceKey: String = "",
     val startPosition: Double = 0.0,
+    val playlistId: String? = null,
+    val fromAllVideos: Boolean = false,
 )

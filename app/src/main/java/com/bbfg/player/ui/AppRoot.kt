@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
@@ -24,12 +25,23 @@ import androidx.compose.ui.platform.LocalContext
 import com.bbfg.player.player.PlayerRequest
 
 @Composable
-fun AppRoot() {
+fun AppRoot(
+    externalRequest: PlayerRequest? = null,
+    onExternalRequestConsumed: () -> Unit = {},
+) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var player by rememberSaveable(stateSaver = PlayerRequestSaver) {
         mutableStateOf<PlayerRequest?>(null)
     }
     val context = LocalContext.current
+
+    // [T10] 外部 Intent 播放请求：进入播放器后立即通知 Activity 清空，避免重建时重复起播
+    LaunchedEffect(externalRequest) {
+        if (externalRequest != null) {
+            player = externalRequest
+            onExternalRequestConsumed()
+        }
+    }
 
     // [PATCH-04] 主界面（媒体库/历史/设置）启用全四向重力感应，支持横屏且切集不再闪回竖屏
     LaunchedEffect(player) {
@@ -59,12 +71,18 @@ fun AppRoot() {
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.History, contentDescription = null) },
-                    label = { Text("历史") },
+                    icon = { Icon(Icons.Filled.QueueMusic, contentDescription = null) },
+                    label = { Text("播放列表") },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
+                    icon = { Icon(Icons.Filled.History, contentDescription = null) },
+                    label = { Text("历史") },
+                )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                     label = { Text("设置") },
                 )
@@ -73,8 +91,9 @@ fun AppRoot() {
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (tab) {
-                0 -> LibraryScreen(onPlay = { player = it }, onOpenSettings = { tab = 2 })
-                1 -> HistoryScreen(onPlay = { player = it }, onOpenSettings = { tab = 2 })
+                0 -> LibraryScreen(onPlay = { player = it }, onOpenSettings = { tab = 3 })
+                1 -> PlaylistScreen(onPlay = { player = it })
+                2 -> HistoryScreen(onPlay = { player = it }, onOpenSettings = { tab = 3 })
                 else -> SettingsScreen(onBack = { tab = 0 })
             }
         }

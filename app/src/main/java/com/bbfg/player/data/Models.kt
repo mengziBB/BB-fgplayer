@@ -40,6 +40,43 @@ data class MediaEntry(
     val isDirectory: Boolean,
     val size: Long = 0L,
     val lastModified: String = "",
+    val durationMs: Long = 0L,
+)
+
+// [PLAYLIST] 播放模式：单个循环 / 随机播放 / 顺序播放 / 列表循环
+enum class PlaybackMode(val label: String) {
+    SINGLE_LOOP("单个循环"),
+    SHUFFLE("随机播放"),
+    SEQUENTIAL("顺序播放"),
+    LIST_LOOP("列表循环"),
+    ;
+
+    fun next(): PlaybackMode {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+}
+
+data class PlaylistItem(
+    val title: String,
+    val url: String,
+    val sourceKey: String = "",
+    val size: Long = 0L,
+    val lastModified: String = "",
+    val durationMs: Long = 0L,
+)
+
+data class Playlist(
+    val id: String,
+    val name: String,
+    val items: List<PlaylistItem> = emptyList(),
+    val updatedAt: Long = 0L,
+)
+
+data class ChapterItem(
+    val index: Int,
+    val title: String,
+    val timeSec: Double,
 )
 
 data class SubtitleTrack(

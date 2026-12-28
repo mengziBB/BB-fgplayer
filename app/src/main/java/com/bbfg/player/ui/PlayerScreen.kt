@@ -1,6 +1,7 @@
 package com.bbfg.player.ui
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,11 +16,14 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings as AndroidSettings
+import android.util.Rational
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,10 +57,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
@@ -66,12 +79,15 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -112,6 +128,7 @@ import com.bbfg.player.data.CustomMacro
 import com.bbfg.player.data.FrameGenConfig
 import com.bbfg.player.data.HistoryEntry
 import com.bbfg.player.data.MediaEntry
+import com.bbfg.player.data.PlaybackMode
 import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.MpvController
 import com.bbfg.player.player.PlayerRequest
@@ -128,10 +145,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private enum class PlayerSheet { None, Speed, Subtitle, Audio, More }
+private enum class PlayerSheet { None, Speed, Subtitle, Audio, More, Playlist, Chapters }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +178,17 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var errorDismissed by remember { mutableStateOf(false) }
     var tracksRestoredFor by remember { mutableStateOf("") }
     val orientationMode = remember { settings.orientationMode() }
+    // [T06] 播放模式（单个循环 / 随机播放 / 顺序播放 / 列表循环）
+    var playbackMode by remember { mutableStateOf(settings.playbackMode()) }
+    // [T07] 防误触锁屏 / 解锁按钮 / 画中画
+    var screenLocked by remember { mutableStateOf(false) }
+    var unlockButtonVisible by remember { mutableStateOf(false) }
+    var pipActive by remember { mutableStateOf(false) }
+    // [T09] 睡眠定时 / 片头跳过
+    var sleepTimerMode by remember { mutableStateOf("off") }
+    var sleepRemainingSec by remember { mutableStateOf(0) }
+    var sleepTimerJob by remember { mutableStateOf<Job?>(null) }
+    var skipIntroSec by remember { mutableStateOf(settings.skipIntroSec()) }
 
     fun resolvedHeaders(): Map<String, String> {
         val req = activeRequest
@@ -248,6 +277,38 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
     }
 
+    // [T08] 手动选择本地字幕 / 音轨：content:// 先复制到 cacheDir 临时文件再交给 mpv
+    val subtitlePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val path = resolveExternalMediaPath(context, uri)
+                if (path == null) {
+                    showHint("无法读取所选字幕文件")
+                } else {
+                    val ok = MpvController.addExternalSubtitle(path)
+                    showHint(if (ok) "已加载本地字幕" else "加载字幕失败")
+                }
+            }
+        }
+    }
+    val audioPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val path = resolveExternalMediaPath(context, uri)
+                if (path == null) {
+                    showHint("无法读取所选音轨文件")
+                } else {
+                    val ok = MpvController.addExternalAudio(path)
+                    showHint(if (ok) "已加载外部音轨" else "加载音轨失败")
+                }
+            }
+        }
+    }
+
     val landscapeVideo = remember(state.videoWidth, state.videoHeight, state.videoRotation) {
         if (state.videoWidth <= 0 || state.videoHeight <= 0) {
             false
@@ -285,13 +346,27 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     fun playEpisode(entry: MediaEntry, allEntries: List<MediaEntry> = siblings) {
-        val key = activeRequest.sourceKey
+        // [T06] 播放列表 / 所有视频队列切集时保留 playlistId / fromAllVideos 语义
+        val inPlaylist = activeRequest.playlistId != null
+        val key = if (inPlaylist) {
+            settings.playlists()
+                .firstOrNull { it.id == activeRequest.playlistId }
+                ?.items
+                ?.firstOrNull { it.url == entry.url }
+                ?.sourceKey
+                ?.ifBlank { activeRequest.sourceKey }
+                ?: activeRequest.sourceKey
+        } else {
+            activeRequest.sourceKey
+        }
         val nextReq = PlayerRequest(
             title = entry.name,
             url = entry.url,
             headers = settings.headersForSourceKey(key),
-            subtitles = findSubtitlesFor(entry, allEntries),
+            subtitles = if (inPlaylist) emptyList() else findSubtitlesFor(entry, allEntries),
             sourceKey = key,
+            playlistId = activeRequest.playlistId,
+            fromAllVideos = activeRequest.fromAllVideos,
         )
         resumePrompt = null
         errorDismissed = false
@@ -305,16 +380,91 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         )
     }
 
+    fun currentQueueEntry(): MediaEntry? =
+        siblings.getOrNull(siblingIndex) ?: siblings.firstOrNull { it.url == activeRequest.url }
+
+    fun randomOtherEntry(): MediaEntry? {
+        val list = siblings
+        if (list.isEmpty()) return null
+        val others = list.filter { it.url != activeRequest.url }
+        return (others.ifEmpty { list }).random()
+    }
+
+    fun queuePrev() {
+        when (playbackMode) {
+            PlaybackMode.SINGLE_LOOP -> currentQueueEntry()?.let { playEpisode(it) }
+            PlaybackMode.SHUFFLE -> randomOtherEntry()?.let { playEpisode(it) }
+            PlaybackMode.SEQUENTIAL -> if (siblingIndex > 0) playEpisode(siblings[siblingIndex - 1])
+            PlaybackMode.LIST_LOOP -> if (siblings.isNotEmpty()) {
+                val i = if (siblingIndex <= 0) siblings.lastIndex else siblingIndex - 1
+                playEpisode(siblings[i])
+            }
+        }
+    }
+
+    fun queueNext() {
+        when (playbackMode) {
+            PlaybackMode.SINGLE_LOOP -> currentQueueEntry()?.let { playEpisode(it) }
+            PlaybackMode.SHUFFLE -> randomOtherEntry()?.let { playEpisode(it) }
+            PlaybackMode.SEQUENTIAL -> if (siblingIndex in 0 until siblings.lastIndex) {
+                playEpisode(siblings[siblingIndex + 1])
+            }
+            PlaybackMode.LIST_LOOP -> if (siblings.isNotEmpty()) {
+                val i = if (siblingIndex < 0 || siblingIndex >= siblings.lastIndex) 0 else siblingIndex + 1
+                playEpisode(siblings[i])
+            }
+        }
+    }
+
     fun poke() {
         controlsVisible = true
         controlsInteraction++
     }
 
-    // [PATCH-02] 全屏播放或暂停期间，无弹层打开时 3 秒自动隐藏 UI
+    // [T09] 定时关闭：切换模式时取消旧倒计时 Job；到点暂停并提示；"eof" 由播完拦截
+    fun setSleepTimer(mode: String) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerMode = mode
+        sleepRemainingSec = 0
+        when (mode) {
+            "15", "30", "60" -> {
+                val total = mode.toInt() * 60
+                sleepRemainingSec = total
+                showHint("定时关闭：${mode} 分钟后暂停")
+                sleepTimerJob = scope.launch {
+                    var remain = total
+                    while (remain > 0) {
+                        delay(1_000)
+                        remain -= 1
+                        sleepRemainingSec = remain
+                    }
+                    if (sleepTimerMode == mode) {
+                        sleepTimerMode = "off"
+                        sleepRemainingSec = 0
+                        MpvController.setPause(true)
+                        showHint("定时关闭时间到，已暂停播放")
+                    }
+                }
+            }
+            "eof" -> showHint("播完本集后暂停")
+            else -> showHint("已关闭定时关闭")
+        }
+    }
+
+    // [PATCH-02] 全屏播放或暂停期间，无弹层打开时 5 秒自动隐藏 UI
     LaunchedEffect(controlsVisible, controlsInteraction, sheet, state.paused) {
         if (controlsVisible && sheet == PlayerSheet.None) {
-            delay(3_000)
+            delay(5_000)
             controlsVisible = false
+        }
+    }
+
+    // [T07] 锁屏时点击屏幕显示解锁按钮，5 秒后自动隐藏
+    LaunchedEffect(screenLocked, unlockButtonVisible) {
+        if (screenLocked && unlockButtonVisible) {
+            delay(5_000)
+            unlockButtonVisible = false
         }
     }
 
@@ -324,6 +474,18 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         val savedFont = settings.subFontSize()
         if (savedDelay != 0.0) MpvController.setSubDelay(savedDelay)
         if (savedFont > 0.0) MpvController.setSubFontSize(savedFont)
+        if (settings.subPos() != 100) MpvController.setSubPos(settings.subPos())
+        if (settings.subCodepage() != "auto") MpvController.setSubCodepage(settings.subCodepage())
+    }
+
+    // [T08] 文件加载后重新应用持久化的字幕位置/编码（load 会重置 PlayerState）
+    LaunchedEffect(state.ready) {
+        if (state.ready) {
+            MpvController.setSubPos(settings.subPos())
+            MpvController.setSubCodepage(settings.subCodepage())
+            // [T09] 从设置恢复软件音量增益
+            MpvController.setVolumeGain(settings.volumeGain())
+        }
     }
 
     LaunchedEffect(activeRequest.url, state.subtitles, state.audios) {
@@ -411,9 +573,16 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
     }
 
-    // Auto-advance: when a file ends, play the next video in the same folder.
-    LaunchedEffect(state.eof, activeRequest.url) {
-        if (!state.eof || !settings.autoNextEnabled()) return@LaunchedEffect
+    // [T06] Auto-advance: when a file ends, follow the selected playback mode.
+    LaunchedEffect(state.eof, activeRequest.url, playbackMode) {
+        if (!state.eof) return@LaunchedEffect
+        // [T09] 定时关闭「播完本集」优先拦截自动连播
+        if (sleepTimerMode == "eof") {
+            sleepTimerMode = "off"
+            MpvController.setPause(true)
+            showHint("已播完本集，定时关闭")
+            return@LaunchedEffect
+        }
         val req = activeRequest
         val list = siblings.ifEmpty {
             runCatching {
@@ -422,7 +591,18 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
         if (list.isEmpty()) return@LaunchedEffect
         val idx = list.indexOfFirst { it.url == req.url }
-        val next = list.getOrNull(idx + 1) ?: return@LaunchedEffect
+        val next: MediaEntry = when (playbackMode) {
+            PlaybackMode.SINGLE_LOOP -> list.getOrNull(idx) ?: list.first()
+            PlaybackMode.SHUFFLE -> {
+                val others = list.filter { it.url != req.url }
+                (others.ifEmpty { list }).random()
+            }
+            PlaybackMode.SEQUENTIAL -> {
+                if (!settings.autoNextEnabled()) return@LaunchedEffect
+                if (idx in 0 until list.lastIndex) list[idx + 1] else null
+            }
+            PlaybackMode.LIST_LOOP -> list.getOrNull(if (idx in 0 until list.lastIndex) idx + 1 else 0)
+        } ?: return@LaunchedEffect
         settings.updateHistoryPosition(req.url, 0.0, state.duration)
         if (list !== siblings) siblings = list
         playEpisode(next, list)
@@ -480,6 +660,26 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> requestFocus()
+                Lifecycle.Event.ON_PAUSE -> {
+                    // [T07] 进入画中画时隐藏控制栏与侧边面板，退出后恢复
+                    val act = context as? Activity
+                    if (
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                        act?.isInPictureInPictureMode == true
+                    ) {
+                        pipActive = true
+                        sheet = PlayerSheet.None
+                        controlsVisible = false
+                        unlockButtonVisible = false
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (pipActive && (context as? Activity)?.isInPictureInPictureMode != true) {
+                        pipActive = false
+                        controlsVisible = true
+                        controlsInteraction++
+                    }
+                }
                 Lifecycle.Event.ON_STOP -> {
                     if (backgroundPlayMode != SettingsStore.BACKGROUND_CONTINUE) {
                         MpvController.setPause(true)
@@ -505,9 +705,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         controller?.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
-        // mpv is left at unity gain; the hardware music stream is the source
-        // of truth for the volume gesture so it matches the phone volume UI.
-        MpvController.setVolume(100.0)
+        // [T09] 从设置恢复软件音量增益（默认 100%），系统音量手势仍作用于硬件音乐流
+        MpvController.setVolumeGain(settings.volumeGain())
         onDispose {
             if (longPressActive) {
                 longPressActive = false
@@ -631,7 +830,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(screenLocked) {
+                    // [T07] 锁屏时屏蔽手势
+                    if (screenLocked) return@pointerInput
                     // Long-press 2x: require the finger to stay almost still
                     // (8dp) for 700ms so slow swipes are not mistaken for it.
                     val holdDelay = 700L
@@ -675,7 +876,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         endLongPress()
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(screenLocked) {
+                    if (screenLocked) return@pointerInput
                     detectTapGestures(
                         onTap = {
                             if (controlsVisible) {
@@ -693,7 +895,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         onLongPress = { },
                     )
                 }
-                .pointerInput(Unit) {
+                .pointerInput(screenLocked) {
+                                if (screenLocked) return@pointerInput
                                 var seekTarget = 0.0
                                 var seekStart = 0.0
                                 var startX = 0f
@@ -745,7 +948,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                     }
                                 }
                             }
-                            .pointerInput(Unit) {
+                            .pointerInput(screenLocked) {
+                                if (screenLocked) return@pointerInput
                                 var startY = 0f
                                 var leftSide = true
                                 var startBrightness = 0.5f
@@ -802,6 +1006,50 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 },
         )
 
+        // [T07] 锁屏遮罩：拦截点击与手势；点击屏幕显示解锁按钮（5 秒自动隐藏）
+        if (screenLocked) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { unlockButtonVisible = true },
+                            onDoubleTap = { },
+                            onLongPress = { },
+                        )
+                    },
+            )
+            if (unlockButtonVisible) {
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable {
+                            screenLocked = false
+                            unlockButtonVisible = false
+                            poke()
+                        }
+                        .padding(horizontal = 26.dp, vertical = 18.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.LockOpen,
+                            contentDescription = "解锁",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            "点击解锁",
+                            color = Color.White,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+
         val updateFg: (FrameGenConfig) -> Unit = {
             fg = it
             settings.saveFrameGen(it)
@@ -809,12 +1057,43 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             poke()
         }
 
-        AnimatedVisibility(visible = controlsVisible, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = controlsVisible && !screenLocked, enter = fadeIn(), exit = fadeOut()) {
             PlayerControls(
                 state = state,
                 title = activeRequest.title,
                 fg = fg,
                 onBack = onBack,
+                onToggleLock = {
+                    if (screenLocked) {
+                        screenLocked = false
+                        unlockButtonVisible = false
+                        poke()
+                    } else {
+                        sheet = PlayerSheet.None
+                        screenLocked = true
+                        unlockButtonVisible = false
+                        controlsVisible = false
+                        showHint("屏幕已锁定")
+                    }
+                },
+                onEnterPip = {
+                    val activity = context as? Activity
+                    if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        showHint("当前系统不支持小窗播放")
+                    } else {
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(pipRational(state.videoWidth, state.videoHeight))
+                            .build()
+                        runCatching { activity.enterPictureInPictureMode(params) }
+                            .onSuccess {
+                                pipActive = true
+                                sheet = PlayerSheet.None
+                                controlsVisible = false
+                                unlockButtonVisible = false
+                            }
+                            .onFailure { showHint("无法进入小窗模式") }
+                    }
+                },
                 onSeek = { MpvController.seekTo(it) },
                 onTogglePause = { MpvController.togglePause(); poke() },
                 onSpeed = { MpvController.setSpeed(it); poke() },
@@ -827,16 +1106,24 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     showHint(orientationLabel(next))
                     poke()
                 },
-                hasPrevious = siblingIndex > 0,
-                hasNext = siblingIndex in 0 until siblings.lastIndex,
-                onPrevious = {
-                    if (siblingIndex > 0) playEpisode(siblings[siblingIndex - 1])
+                hasPrevious = when (playbackMode) {
+                    PlaybackMode.SEQUENTIAL -> siblingIndex > 0
+                    else -> siblings.isNotEmpty()
                 },
-                onNext = {
-                    if (siblingIndex in 0 until siblings.lastIndex) {
-                        playEpisode(siblings[siblingIndex + 1])
-                    }
+                hasNext = when (playbackMode) {
+                    PlaybackMode.SEQUENTIAL -> siblingIndex in 0 until siblings.lastIndex
+                    else -> siblings.isNotEmpty()
                 },
+                playbackMode = playbackMode,
+                onCyclePlaybackMode = {
+                    val next = playbackMode.next()
+                    playbackMode = next
+                    settings.setPlaybackMode(next)
+                    showHint("播放模式：${next.label}")
+                    poke()
+                },
+                onPrevious = { queuePrev(); poke() },
+                onNext = { queueNext(); poke() },
                 onOpenSheet = { sheet = it; poke() },
             )
         }
@@ -1024,18 +1311,50 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         MpvController.setSubFontSize(size)
                         settings.setSubFontSize(size)
                     },
+                    onLoadLocalSubtitle = {
+                        runCatching {
+                            subtitlePicker.launch(arrayOf("*/*"))
+                        }.onFailure { showHint("无法打开文件选择器") }
+                    },
+                    onSubPosChange = { delta ->
+                        val pos = (state.subPos + delta).coerceIn(0, 100)
+                        MpvController.setSubPos(pos)
+                        settings.setSubPos(pos)
+                    },
+                    onSubPosReset = {
+                        MpvController.setSubPos(100)
+                        settings.setSubPos(100)
+                    },
+                    onCodepagePick = { cp ->
+                        MpvController.setSubCodepage(cp)
+                        settings.setSubCodepage(cp)
+                    },
+                    onSecondaryPick = { sid ->
+                        MpvController.setSecondarySubtitle(sid)
+                    },
                 )
-                PlayerSheet.Audio -> AudioSheet(state) {
-                    MpvController.setAudio(it)
-                    settings.setSavedAudio(activeRequest.url, it)
-                    sheet = PlayerSheet.None
-                }
+                PlayerSheet.Audio -> AudioSheet(
+                    state = state,
+                    onPick = {
+                        MpvController.setAudio(it)
+                        settings.setSavedAudio(activeRequest.url, it)
+                        sheet = PlayerSheet.None
+                    },
+                    onLoadExternalAudio = {
+                        runCatching {
+                            audioPicker.launch(arrayOf("audio/*", "video/*"))
+                        }.onFailure { showHint("无法打开文件选择器") }
+                    },
+                )
                 PlayerSheet.More -> MoreSheet(
                     state = state,
                     fg = fg,
                     fpsOverlayEnabled = fpsOverlayEnabled,
                     presentFps = presentFps,
                     refreshRate = refreshRate.toDouble(),
+                    skipIntroSec = skipIntroSec,
+                    sleepTimerMode = sleepTimerMode,
+                    sleepRemainingSec = sleepRemainingSec,
                     onFpsOverlayToggle = {
                         fpsOverlayEnabled = it
                         settings.setFpsOverlayEnabled(it)
@@ -1048,12 +1367,160 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     onScreenshot = {
                         MpvController.screenshot(context) { showHint(it) }
                     },
+                    onAspectMode = { MpvController.setAspectMode(it) },
+                    onVolumeGain = { pct ->
+                        MpvController.setVolumeGain(pct)
+                        settings.setVolumeGain(pct)
+                        showHint("软件音量增益：$pct%")
+                    },
+                    onSleepTimer = { mode -> setSleepTimer(mode) },
+                    onSkipIntro = {
+                        MpvController.seekTo(state.position + skipIntroSec)
+                        showHint("已跳过片头 ${skipIntroSec}s")
+                    },
+                    onSkipIntroAdjust = { delta ->
+                        val next = (skipIntroSec + delta).coerceIn(5, 300)
+                        skipIntroSec = next
+                        settings.setSkipIntroSec(next)
+                        showHint("片头跳过时长：${next}s")
+                    },
+                    onSkipIntroReset = {
+                        skipIntroSec = 85
+                        settings.setSkipIntroSec(85)
+                        showHint("片头跳过时长已重置为 85s")
+                    },
+                    onSetAbA = {
+                        MpvController.setAbLoopA()
+                        showHint("已设置 A 点：${formatTime(state.position)}")
+                    },
+                    onSetAbB = {
+                        MpvController.setAbLoopB()
+                        showHint("已设置 B 点：${formatTime(state.position)}")
+                    },
+                    onClearAb = {
+                        MpvController.clearAbLoop()
+                        showHint("已清除 AB 循环")
+                    },
+                    onFramePrev = { MpvController.frameStepBackward() },
+                    onFrameNext = { MpvController.frameStepForward() },
                 )
+                PlayerSheet.Playlist -> PlaylistSheet(
+                    entries = siblings,
+                    currentUrl = activeRequest.url,
+                    onPick = { entry ->
+                        playEpisode(entry)
+                        sheet = PlayerSheet.None
+                        poke()
+                    },
+                    onRemove = { entry ->
+                        activeRequest.playlistId?.let { pid ->
+                            settings.removeFromPlaylist(pid, entry.url)
+                        }
+                        siblings = siblings.filterNot { it.url == entry.url }
+                        siblingIndex = siblings.indexOfFirst { it.url == activeRequest.url }
+                    },
+                )
+                PlayerSheet.Chapters -> ChaptersSheet(state) { index ->
+                    MpvController.seekToChapter(index)
+                    sheet = PlayerSheet.None
+                    poke()
+                }
                 PlayerSheet.None -> Unit
             }
         }
     }
     }
+}
+
+// [T06] 播放队列面板：黑底白字（由 PlayerSidePanel 提供），高亮当前项，点击切集，X 移除单项
+@Composable
+private fun PlaylistSheet(
+    entries: List<MediaEntry>,
+    currentUrl: String,
+    onPick: (MediaEntry) -> Unit,
+    onRemove: (MediaEntry) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Text(
+            "播放队列（${entries.size}）",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (entries.isEmpty()) {
+            Text("当前没有播放队列", color = Color(0xFFD0D8D8))
+        } else {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                entries.forEachIndexed { index, entry ->
+                    val active = entry.url == currentUrl
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(entry) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${index + 1}. ${entry.name}",
+                            color = if (active) Color(0xFF9CF1F0) else Color.White,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                        )
+                        IconButton(onClick = { onRemove(entry) }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "从队列移除",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// [T09 占位] 章节面板：章节数据来自 PlayerState.chapters（T05 已接入刷新）
+@Composable
+private fun ChaptersSheet(state: PlayerState, onPick: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Text("章节", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(8.dp))
+        if (state.chapters.isEmpty()) {
+            Text("当前视频没有章节信息", color = Color(0xFFD0D8D8))
+        } else {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                state.chapters.forEach { ch ->
+                    TrackRow(
+                        "${ch.title}  ${formatTime(ch.timeSec)}",
+                        state.currentChapter == ch.index,
+                    ) { onPick(ch.index) }
+                }
+            }
+        }
+    }
+}
+
+// [T07] 画中画比例钳制到系统允许的 0.4184 ~ 2.39
+private fun pipRational(width: Int, height: Int): Rational {
+    val base = if (width > 0 && height > 0) width.toFloat() / height.toFloat() else 16f / 9f
+    val clamped = base.coerceIn(0.4184f, 2.39f)
+    return if (width > 0 && height > 0 && base == clamped) {
+        Rational(width, height)
+    } else {
+        Rational((clamped * 1000f).roundToInt().coerceAtLeast(1), 1000)
+    }
+}
+
+private fun playbackModeIcon(mode: PlaybackMode) = when (mode) {
+    PlaybackMode.SINGLE_LOOP -> Icons.Filled.RepeatOne
+    PlaybackMode.SHUFFLE -> Icons.Filled.Shuffle
+    PlaybackMode.SEQUENTIAL -> Icons.Filled.FormatListNumbered
+    PlaybackMode.LIST_LOOP -> Icons.Filled.Repeat
 }
 
 private fun historyPosition(position: Double, duration: Double, eof: Boolean): Double {
@@ -1076,6 +1543,23 @@ private suspend fun loadPlayableSiblings(
 ): List<MediaEntry> {
     val key = req.sourceKey
     val entries = when {
+        // [T06] 播放列表队列：来自持久化列表条目
+        req.playlistId != null -> {
+            val playlist = settings.playlists().firstOrNull { it.id == req.playlistId }
+                ?: return emptyList()
+            playlist.items.map { item ->
+                MediaEntry(
+                    name = item.title,
+                    url = item.url,
+                    isDirectory = false,
+                    size = item.size,
+                    lastModified = item.lastModified,
+                    durationMs = item.durationMs,
+                )
+            }
+        }
+        // [T06] 「所有视频」队列：整机扁平扫描结果
+        req.fromAllVideos -> LocalRepository.scanDeviceVideos(context)
         key.startsWith("w:") -> {
             val conn = settings.connections().firstOrNull { "w:${it.id}" == key }
                 ?: return emptyList()
@@ -1166,6 +1650,8 @@ private fun PlayerControls(
     title: String,
     fg: FrameGenConfig,
     onBack: () -> Unit,
+    onToggleLock: () -> Unit,
+    onEnterPip: () -> Unit,
     onSeek: (Double) -> Unit,
     onTogglePause: () -> Unit,
     onSpeed: (Double) -> Unit,
@@ -1175,6 +1661,8 @@ private fun PlayerControls(
     onRotate: () -> Unit,
     hasPrevious: Boolean,
     hasNext: Boolean,
+    playbackMode: PlaybackMode,
+    onCyclePlaybackMode: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit,
@@ -1244,6 +1732,16 @@ private fun PlayerControls(
                         )
                     }
                 }
+                // [T07] 画中画入口
+                CircleIconButton(onClick = onEnterPip) {
+                    Icon(
+                        Icons.Filled.PictureInPictureAlt,
+                        contentDescription = "小窗播放",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.size(6.dp))
                 CircleIconButton(onClick = { onOpenSheet(PlayerSheet.More) }) {
                     Icon(
                         Icons.Filled.MoreVert,
@@ -1325,7 +1823,32 @@ private fun PlayerControls(
                         Spacer(Modifier.size(4.dp))
                         Text("${"%.2g".format(state.speed)}×", color = Color.White)
                     }
+                    // [T06] 播放模式循环切换按钮（单个循环 / 随机播放 / 顺序播放 / 列表循环）
+                    TextButton(onClick = onCyclePlaybackMode) {
+                        Icon(
+                            playbackModeIcon(playbackMode),
+                            contentDescription = playbackMode.label,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text(playbackMode.label, color = Color.White)
+                    }
                     Spacer(Modifier.weight(1f))
+                    // [T09] 章节入口：仅在当前视频有章节时显示
+                    if (state.chapters.isNotEmpty()) {
+                        IconButton(onClick = { onOpenSheet(PlayerSheet.Chapters) }) {
+                            Icon(
+                                Icons.Filled.FormatListNumbered,
+                                contentDescription = "章节",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    // [T06] 播放队列入口
+                    IconButton(onClick = { onOpenSheet(PlayerSheet.Playlist) }) {
+                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = Color.White)
+                    }
                     IconButton(onClick = { onOpenSheet(PlayerSheet.Subtitle) }) {
                         Icon(Icons.Filled.Subtitles, contentDescription = "字幕", tint = Color.White)
                     }
@@ -1336,6 +1859,14 @@ private fun PlayerControls(
                         Icon(
                             Icons.Filled.ScreenRotation,
                             contentDescription = "旋转屏幕",
+                            tint = Color.White,
+                        )
+                    }
+                    // [T07] 防误触锁屏
+                    IconButton(onClick = onToggleLock) {
+                        Icon(
+                            Icons.Filled.Lock,
+                            contentDescription = "锁屏",
                             tint = Color.White,
                         )
                     }
@@ -1519,16 +2050,30 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
                 .background(Color.Black.copy(alpha = 0.24f))
                 .clickable(onClick = onDismiss),
         )
+        // [FIX-BLACK-TEXT] 侧边面板固定深色半透明底 + 白字；之前跟随浅色主题导致黑底黑字
+        val panelDarkScheme = darkColorScheme(
+            primary = Color(0xFF9CF1F0),
+            onPrimary = Color(0xFF003737),
+            surface = Color(0xFF141A1A),
+            onSurface = Color.White,
+            surfaceVariant = Color(0xFF2B3434),
+            onSurfaceVariant = Color(0xFFD0D8D8),
+        )
         Surface(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .fillMaxWidth(0.5f),
             shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+            color = Color(0xE6121717),
+            contentColor = Color.White,
         ) {
-            Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                content()
+            MaterialTheme(colorScheme = panelDarkScheme) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                        content()
+                    }
+                }
             }
         }
     }
@@ -1539,7 +2084,7 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
 private fun SpeedSheet(current: Double, onPick: (Double) -> Unit) {
     val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        Text("播放速度", style = MaterialTheme.typography.titleMedium)
+        Text("播放速度", style = MaterialTheme.typography.titleMedium, color = Color.White)
         Spacer(Modifier.height(8.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1549,41 +2094,92 @@ private fun SpeedSheet(current: Double, onPick: (Double) -> Unit) {
                 FilterChip(
                     selected = kotlin.math.abs(current - s) < 0.01,
                     onClick = { onPick(s) },
-                    label = { Text("${"%.2g".format(s)}×") },
+                    label = { Text("${"%.2g".format(s)}×", color = Color.White) },
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubtitleSheet(
     state: PlayerState,
     onPick: (String) -> Unit,
     onDelayChange: (Double) -> Unit,
     onFontSizeChange: (Double) -> Unit,
+    onLoadLocalSubtitle: () -> Unit,
+    onSubPosChange: (Int) -> Unit,
+    onSubPosReset: () -> Unit,
+    onCodepagePick: (String) -> Unit,
+    onSecondaryPick: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Text("字幕", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("延迟", modifier = Modifier.weight(1f))
-            TextButton(onClick = { onDelayChange(-0.5) }) { Text("-0.5s") }
+            Text(
+                "字幕",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            // [T08] 加载本地外挂字幕
+            TextButton(onClick = onLoadLocalSubtitle) { Text("加载本地字幕", color = Color.White) }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("延迟", modifier = Modifier.weight(1f), color = Color.White)
+            TextButton(onClick = { onDelayChange(-0.5) }) { Text("-0.5s", color = Color.White) }
             Text(
                 "%+.1fs".format(state.subDelay),
                 style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFD0D8D8),
             )
-            TextButton(onClick = { onDelayChange(0.5) }) { Text("+0.5s") }
-            TextButton(onClick = { onDelayChange(-state.subDelay) }) { Text("归零") }
+            TextButton(onClick = { onDelayChange(0.5) }) { Text("+0.5s", color = Color.White) }
+            TextButton(onClick = { onDelayChange(-state.subDelay) }) { Text("归零", color = Color.White) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("字号", modifier = Modifier.weight(1f))
-            TextButton(onClick = { onFontSizeChange(-4.0) }) { Text("A-") }
+            Text("字号", modifier = Modifier.weight(1f), color = Color.White)
+            TextButton(onClick = { onFontSizeChange(-4.0) }) { Text("A-", color = Color.White) }
             Text(
                 state.subFontSize.roundToInt().toString(),
                 style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFD0D8D8),
             )
-            TextButton(onClick = { onFontSizeChange(4.0) }) { Text("A+") }
+            TextButton(onClick = { onFontSizeChange(4.0) }) { Text("A+", color = Color.White) }
+        }
+        // [T08] 字幕位置：上移 -5 / 下移 +5 / 重置 100（持久化）
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("位置", modifier = Modifier.weight(1f), color = Color.White)
+            TextButton(onClick = { onSubPosChange(-5) }) { Text("上移", color = Color.White) }
+            Text(
+                state.subPos.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFD0D8D8),
+            )
+            TextButton(onClick = { onSubPosChange(5) }) { Text("下移", color = Color.White) }
+            TextButton(onClick = onSubPosReset) { Text("重置", color = Color.White) }
+        }
+        Spacer(Modifier.height(4.dp))
+        // [T08] 字幕编码
+        Text("字幕编码", style = MaterialTheme.typography.labelLarge, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf(
+                "auto" to "自动",
+                "utf-8" to "UTF-8",
+                "gb18030" to "GB18030",
+                "gbk" to "GBK",
+                "big5" to "Big5",
+            ).forEach { (code, label) ->
+                FilterChip(
+                    selected = state.subCodepage.equals(code, ignoreCase = true),
+                    onClick = { onCodepagePick(code) },
+                    label = { Text(label, color = Color.White) },
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         TrackRow("关闭字幕", state.activeSubId == "no") { onPick("no") }
@@ -1597,13 +2193,40 @@ private fun SubtitleSheet(
                 state.activeSubId == t.id,
             ) { onPick(t.id) }
         }
+        // [T08] 次字幕
+        Spacer(Modifier.height(8.dp))
+        Text("次字幕", style = MaterialTheme.typography.labelLarge, color = Color.White)
+        TrackRow("无", state.secondarySubId == "no") { onSecondaryPick("no") }
+        state.subtitles.forEach { t ->
+            TrackRow(
+                buildString {
+                    append("次字幕：${t.title}")
+                    if (t.lang.isNotBlank()) append(" [${t.lang}]")
+                    if (t.external) append(" · 外挂")
+                },
+                state.secondarySubId == t.id,
+            ) { onSecondaryPick(t.id) }
+        }
     }
 }
 
 @Composable
-private fun AudioSheet(state: PlayerState, onPick: (String) -> Unit) {
+private fun AudioSheet(
+    state: PlayerState,
+    onPick: (String) -> Unit,
+    onLoadExternalAudio: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Text("音轨", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "音轨",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            // [T08] 加载外部音轨
+            TextButton(onClick = onLoadExternalAudio) { Text("加载外部音轨", color = Color.White) }
+        }
         Spacer(Modifier.height(8.dp))
         state.audios.forEach { t ->
             TrackRow(
@@ -1614,7 +2237,39 @@ private fun AudioSheet(state: PlayerState, onPick: (String) -> Unit) {
                 state.activeAudioId == t.id,
             ) { onPick(t.id) }
         }
-        if (state.audios.isEmpty()) Text("没有可切换的音轨")
+        if (state.audios.isEmpty()) Text("没有可切换的音轨", color = Color(0xFFD0D8D8))
+    }
+}
+
+// [T08] content:// 优先复制到 cacheDir 临时文件，返回可供 mpv 读取的本地路径
+private suspend fun resolveExternalMediaPath(context: Context, uri: Uri): String? {
+    if (uri.scheme == "file") return uri.path
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            var display = uri.lastPathSegment.orEmpty()
+            runCatching {
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) cursor.getString(idx)?.let { if (it.isNotBlank()) display = it }
+                        }
+                    }
+            }
+            val safe = display.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(80)
+                .ifBlank { "external_media" }
+            val dir = File(context.cacheDir, "external_media").apply { mkdirs() }
+            val out = File(dir, "${System.currentTimeMillis()}_$safe")
+            val input = resolver.openInputStream(uri) ?: return@runCatching null
+            input.use { src ->
+                out.outputStream().use { dst -> src.copyTo(dst) }
+            }
+            out.absolutePath
+        }.getOrNull()
     }
 }
 
@@ -1623,7 +2278,7 @@ private fun TrackRow(label: String, active: Boolean, onClick: () -> Unit) {
     TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Text(
             label,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = if (active) Color(0xFF9CF1F0) else Color.White,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -1637,14 +2292,28 @@ private fun MoreSheet(
     fpsOverlayEnabled: Boolean,
     presentFps: Double,
     refreshRate: Double,
+    skipIntroSec: Int,
+    sleepTimerMode: String,
+    sleepRemainingSec: Int,
     onFpsOverlayToggle: (Boolean) -> Unit,
     onFgChange: (FrameGenConfig) -> Unit,
     onScreenshot: () -> Unit,
+    onAspectMode: (String) -> Unit,
+    onVolumeGain: (Int) -> Unit,
+    onSleepTimer: (String) -> Unit,
+    onSkipIntro: () -> Unit,
+    onSkipIntroAdjust: (Int) -> Unit,
+    onSkipIntroReset: () -> Unit,
+    onSetAbA: () -> Unit,
+    onSetAbB: () -> Unit,
+    onClearAb: () -> Unit,
+    onFramePrev: () -> Unit,
+    onFrameNext: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("播放信息", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onScreenshot) { Text("截图到相册") }
+            Text("播放信息", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
+            TextButton(onClick = onScreenshot) { Text("截图到相册", color = Color.White) }
         }
         Spacer(Modifier.height(8.dp))
         InfoLine("分辨率", if (state.videoWidth > 0) "${state.videoWidth}×${state.videoHeight}" else "—")
@@ -1695,21 +2364,140 @@ private fun MoreSheet(
                     "请先启用插帧并确认 FXFG 原生库已加载。"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color.White.copy(alpha = 0.78f),
         )
 
+        // [T07] 画面比例切换
         Spacer(Modifier.height(16.dp))
-        Text("Frayxel 插帧", style = MaterialTheme.typography.titleMedium)
+        Text("画面比例", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                "fit" to "适应",
+                "fill" to "填充",
+                "stretch" to "拉伸",
+                "16:9" to "16:9",
+                "4:3" to "4:3",
+            ).forEach { (mode, label) ->
+                FilterChip(
+                    selected = state.aspectMode == mode,
+                    onClick = { onAspectMode(mode) },
+                    label = { Text(label, color = Color.White) },
+                )
+            }
+        }
+
+        // [T09] 软件音量增益 100~200%
+        Spacer(Modifier.height(16.dp))
+        Text("软件音量增益", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(100, 125, 150, 175, 200).forEach { pct ->
+                FilterChip(
+                    selected = kotlin.math.abs(state.volume - pct) < 0.5,
+                    onClick = { onVolumeGain(pct) },
+                    label = { Text("$pct%", color = Color.White) },
+                )
+            }
+        }
+
+        // [T09] 定时关闭
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "定时关闭",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            if (sleepRemainingSec > 0) {
+                Text(
+                    "剩余 ${sleepRemainingSec / 60}:${(sleepRemainingSec % 60).toString().padStart(2, '0')}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF9CF1F0),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                "off" to "关闭",
+                "15" to "15 分钟",
+                "30" to "30 分钟",
+                "60" to "60 分钟",
+                "eof" to "播完本集",
+            ).forEach { (mode, label) ->
+                FilterChip(
+                    selected = sleepTimerMode == mode,
+                    onClick = { onSleepTimer(mode) },
+                    label = { Text(label, color = Color.White) },
+                )
+            }
+        }
+
+        // [T09] 片头跳过
+        Spacer(Modifier.height(16.dp))
+        Text("片头跳过", style = MaterialTheme.typography.titleMedium, color = Color.White)
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("启用", modifier = Modifier.weight(1f))
+            TextButton(onClick = onSkipIntro) {
+                Text("跳过片头 (+${skipIntroSec}s)", color = Color.White)
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { onSkipIntroAdjust(-15) }) { Text("-15s", color = Color.White) }
+            Text(
+                "${skipIntroSec}s",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFD0D8D8),
+            )
+            TextButton(onClick = { onSkipIntroAdjust(15) }) { Text("+15s", color = Color.White) }
+            TextButton(onClick = onSkipIntroReset) { Text("重置", color = Color.White) }
+        }
+
+        // [T09] A-B 循环与逐帧
+        Spacer(Modifier.height(16.dp))
+        Text("A-B 循环与逐帧", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "A: ${state.abLoopA?.let { formatTime(it) } ?: "未设置"}  B: ${state.abLoopB?.let { formatTime(it) } ?: "未设置"}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFD0D8D8),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            TextButton(onClick = onSetAbA) { Text("设 A", color = Color.White) }
+            TextButton(onClick = onSetAbB) { Text("设 B", color = Color.White) }
+            TextButton(onClick = onClearAb) { Text("清除 AB", color = Color.White) }
+            TextButton(onClick = onFramePrev) { Text("上一帧", color = Color.White) }
+            TextButton(onClick = onFrameNext) { Text("下一帧", color = Color.White) }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text("Frayxel 插帧", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("启用", modifier = Modifier.weight(1f), color = Color.White)
             Switch(
                 checked = fg.enabled,
                 onCheckedChange = { onFgChange(fg.copy(enabled = it)) },
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("实时帧率胶囊", modifier = Modifier.weight(1f))
+            Text("实时帧率胶囊", modifier = Modifier.weight(1f), color = Color.White)
             Switch(
                 checked = fpsOverlayEnabled,
                 onCheckedChange = onFpsOverlayToggle,
@@ -1717,7 +2505,7 @@ private fun MoreSheet(
         }
         if (fg.enabled) {
             Spacer(Modifier.height(8.dp))
-            Text("输出倍率", style = MaterialTheme.typography.labelLarge)
+            Text("输出倍率", style = MaterialTheme.typography.labelLarge, color = Color.White)
             Spacer(Modifier.height(4.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1726,7 +2514,7 @@ private fun MoreSheet(
                 FilterChip(
                     selected = fg.fillDisplay,
                     onClick = { onFgChange(fg.copy(fillDisplay = true)) },
-                    label = { Text("自动") },
+                    label = { Text("自动", color = Color.White) },
                 )
                 (2..6).forEach { m ->
                     FilterChip(
@@ -1734,12 +2522,12 @@ private fun MoreSheet(
                         onClick = {
                             onFgChange(fg.copy(fillDisplay = false, multiplier = m))
                         },
-                        label = { Text("${m}×") },
+                        label = { Text("${m}×", color = Color.White) },
                     )
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text("着色器变体", style = MaterialTheme.typography.labelLarge)
+            Text("着色器变体", style = MaterialTheme.typography.labelLarge, color = Color.White)
             Spacer(Modifier.height(4.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1748,16 +2536,16 @@ private fun MoreSheet(
                 FilterChip(
                     selected = !fg.performanceMode,
                     onClick = { onFgChange(fg.copy(performanceMode = false)) },
-                    label = { Text("标准") },
+                    label = { Text("标准", color = Color.White) },
                 )
                 FilterChip(
                     selected = fg.performanceMode,
                     onClick = { onFgChange(fg.copy(performanceMode = true)) },
-                    label = { Text("性能") },
+                    label = { Text("性能", color = Color.White) },
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Text("光流分辨率", style = MaterialTheme.typography.labelLarge)
+            Text("光流分辨率", style = MaterialTheme.typography.labelLarge, color = Color.White)
             Spacer(Modifier.height(4.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1766,31 +2554,31 @@ private fun MoreSheet(
                 FilterChip(
                     selected = !fg.halfFlow,
                     onClick = { onFgChange(fg.copy(halfFlow = false)) },
-                    label = { Text("全分辨率") },
+                    label = { Text("全分辨率", color = Color.White) },
                 )
                 FilterChip(
                     selected = fg.halfFlow,
                     onClick = { onFgChange(fg.copy(halfFlow = true)) },
-                    label = { Text("半分辨率") },
+                    label = { Text("半分辨率", color = Color.White) },
                 )
             }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("宽域运动（FXRT_WIDE_MOTION）", modifier = Modifier.weight(1f))
+                Text("宽域运动（FXRT_WIDE_MOTION）", modifier = Modifier.weight(1f), color = Color.White)
                 Switch(
                     checked = fg.wideMotion,
                     onCheckedChange = { onFgChange(fg.copy(wideMotion = it)) },
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("GPU 计时（FXRT_TIMING）", modifier = Modifier.weight(1f))
+                Text("GPU 计时（FXRT_TIMING）", modifier = Modifier.weight(1f), color = Color.White)
                 Switch(
                     checked = fg.gpuTiming,
                     onCheckedChange = { onFgChange(fg.copy(gpuTiming = it)) },
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("直通对比（Bypass）", modifier = Modifier.weight(1f))
+                Text("直通对比（Bypass）", modifier = Modifier.weight(1f), color = Color.White)
                 Switch(
                     checked = fg.bypass,
                     onCheckedChange = { onFgChange(fg.copy(bypass = it)) },
@@ -1808,14 +2596,14 @@ private fun MoreSheet(
                     "固定按源帧率 ×${fg.multiplier} 生成，实际倍率不超过屏幕刷新率。"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color.White.copy(alpha = 0.78f),
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 "宽域运动开启长距离搜索；GPU 计时在播放信息中显示光流/融合耗时。" +
                     "切换帧生成参数会重新初始化 FXFG。",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color.White.copy(alpha = 0.78f),
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -1833,7 +2621,7 @@ private fun MoreSheet(
                 )
             },
         ) {
-            Text("导出 / 分享运行日志")
+            Text("导出 / 分享运行日志", color = Color.White)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -1844,11 +2632,12 @@ private fun InfoLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(
             label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color.White.copy(alpha = 0.78f),
             modifier = Modifier.weight(1f),
         )
         Text(
             value,
+            color = Color.White,
             modifier = Modifier.weight(1.2f),
             textAlign = TextAlign.End,
         )

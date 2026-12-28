@@ -400,7 +400,40 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun deviceVideoRootActive(s: LibraryUiState): Boolean =
-        s.isLocal && s.currentUrl == LocalRepository.DEVICE_VIDEOS_URI
+        s.isLocal && (
+            s.currentUrl == LocalRepository.DEVICE_VIDEOS_URI ||
+                s.currentUrl == LocalRepository.DEVICE_VIDEOS_ALL_URI
+            )
+
+    // [T03] 整机视频根视图在「按文件夹」与「所有视频」之间切换，保持 crumbs 返回栈（仅替换根节点）
+    fun switchDeviceVideoMode(allVideos: Boolean) {
+        val s = _state.value
+        if (!s.isLocal) return
+        val target = if (allVideos) {
+            LocalRepository.DEVICE_VIDEOS_ALL_URI
+        } else {
+            LocalRepository.DEVICE_VIDEOS_URI
+        }
+        if (s.currentUrl == target) return
+        if (
+            s.currentUrl != LocalRepository.DEVICE_VIDEOS_URI &&
+            s.currentUrl != LocalRepository.DEVICE_VIDEOS_ALL_URI
+        ) {
+            return
+        }
+        saveCurrent()
+        val title = if (allVideos) "所有视频" else "整机视频"
+        if (crumbs.isNotEmpty()) {
+            crumbs[0] = target to title
+        }
+        val cached = dirCache[target]
+        if (cached != null) {
+            cancelLoad()
+            applyDir(cached)
+        } else {
+            loadDir(target, title, force = true)
+        }
+    }
 
     fun setQuery(q: String) {
         val s = _state.value

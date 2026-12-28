@@ -1,10 +1,17 @@
 package com.bbfg.player.ui
 
 import android.app.Activity
+import android.app.RecoverableSecurityException
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,6 +20,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +38,8 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +68,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -88,7 +101,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbfg.player.LsfgApp
+import com.bbfg.player.data.HistoryEntry
 import com.bbfg.player.data.MediaEntry
+import com.bbfg.player.data.PlaybackMode
+import com.bbfg.player.data.Playlist
+import com.bbfg.player.data.PlaylistItem
+import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.util.fileExt
 import com.bbfg.player.util.findSubtitlesFor
@@ -99,7 +117,7 @@ import com.bbfg.player.util.isPlayableMedia
 import com.bbfg.player.util.isVideoFile
 import com.bbfg.player.webdav.LocalRepository
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     onPlay: (PlayerRequest) -> Unit,
@@ -114,7 +132,91 @@ fun LibraryScreen(
     var pendingExcludeFolder by remember { mutableStateOf<MediaEntry?>(null) }
     val store = remember { (context.applicationContext as LsfgApp).settings }
     var history by remember { mutableStateOf(store.history()) }
-    val atDeviceVideoRoot = state.isLocal && state.currentUrl == LocalRepository.DEVICE_VIDEOS_URI
+    // [T03] 整机视频根视图：按文件夹（默认）/ 所有视频（扁平列表，带时长）
+    val atFolderRoot = state.isLocal && state.currentUrl == LocalRepository.DEVICE_VIDEOS_URI
+    val atAllVideosRoot = state.isLocal && state.currentUrl == LocalRepository.DEVICE_VIDEOS_ALL_URI
+    val atDeviceVideoRoot = atFolderRoot || atAllVideosRoot
+    val inAllVideos = atAllVideosRoot
+    var playlists by remember { mutableStateOf(store.playlists()) }
+    var addTargetId by remember { mutableStateOf(SettingsStore.DEFAULT_PLAYLIST_ID) }
+    var showPlaylistTargets by remember { mutableStateOf(false) }
+    // [T04] 本地视频长按操作菜单 / 详情 / 删除 / 加入播放列表
+    var actionEntry by remember { mutableStateOf<MediaEntry?>(null) }
+    var detailEntry by remember { mutableStateOf<MediaEntry?>(null) }
+    var addToPlaylistEntry by remember { mutableStateOf<MediaEntry?>(null) }
+    var deleteConfirmEntry by remember { mutableStateOf<MediaEntry?>(null) }
+    var pendingSystemDelete by remember { mutableStateOf<MediaEntry?>(null) }
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val target = pendingSystemDelete
+        pendingSystemDelete = null
+        if (result.resultCode == Activity.RESULT_OK && target != null) {
+            Toast.makeText(context, "已删除「${target.name}」", Toast.LENGTH_SHORT).show()
+            history = store.history()
+            vm.refresh()
+        } else if (target != null) {
+            Toast.makeText(context, "已取消删除", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun startDelete(entry: MediaEntry) {
+        val resolver = context.contentResolver
+        val uri = runCatching { Uri.parse(entry.url) }.getOrNull()
+        if (uri == null) {
+            Toast.makeText(context, "无法解析文件地址", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val deleted = if (entry.url.startsWith("content://media/")) {
+                resolver.delete(uri, null, null) > 0
+            } else {
+                DocumentsContract.deleteDocument(resolver, uri)
+            }
+            if (deleted) {
+                Toast.makeText(context, "已删除「${entry.name}」", Toast.LENGTH_SHORT).show()
+                history = store.history()
+                vm.refresh()
+            } else {
+                Toast.makeText(context, "删除失败：系统未允许或文件不存在", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: RecoverableSecurityException) {
+            // Android 10：抛出可恢复安全异常，交由系统弹窗确认
+            pendingSystemDelete = entry
+            runCatching {
+                deleteLauncher.launch(
+                    IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build(),
+                )
+            }.onFailure {
+                pendingSystemDelete = null
+                Toast.makeText(context, "无法发起系统删除确认：${it.message}", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: SecurityException) {
+            // Android 11+：MediaStore 文件需通过 createDeleteRequest 获取系统确认
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && entry.url.startsWith("content://media/")) {
+                pendingSystemDelete = entry
+                runCatching {
+                    val pi = MediaStore.createDeleteRequest(resolver, listOf(uri))
+                    deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                }.onFailure {
+                    pendingSystemDelete = null
+                    Toast.makeText(context, "无法发起系统删除确认：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(context, "删除失败：没有该文件的删除权限", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(context, "删除失败：${e.message ?: "未知错误"}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun longPressAction(entry: MediaEntry) {
+        if (atFolderRoot && entry.isDeviceVideoFolder()) {
+            pendingExcludeFolder = entry
+        } else if (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://")) {
+            actionEntry = entry
+        }
+    }
     // [PATCH-11/13] 长按整机视频文件夹：先弹确认框，点「是」后才排除，避免误操作
     val onRequestExcludeFolder: (MediaEntry) -> Unit = { entry ->
         pendingExcludeFolder = entry
@@ -203,6 +305,107 @@ fun LibraryScreen(
         }
 
         SourceSelector(state) { vm.selectSource(it) }
+
+        // [T03] 整机视频根视图切换条：按文件夹（默认）/ 所有视频
+        if (atDeviceVideoRoot) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = atFolderRoot,
+                        onClick = { vm.switchDeviceVideoMode(false) },
+                        label = { Text("按文件夹") },
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    FilterChip(
+                        selected = atAllVideosRoot,
+                        onClick = { vm.switchDeviceVideoMode(true) },
+                        label = { Text("所有视频") },
+                    )
+                }
+                if (inAllVideos) {
+                    FlowRow(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box {
+                            val targetName = playlistTargetName(playlists, addTargetId)
+                            TextButton(onClick = { showPlaylistTargets = true }) {
+                                Text("目标列表：$targetName ▾")
+                            }
+                            DropdownMenu(
+                                expanded = showPlaylistTargets,
+                                onDismissRequest = { showPlaylistTargets = false },
+                            ) {
+                                playlists.forEach { p ->
+                                    DropdownMenuItem(
+                                        text = { Text(p.name) },
+                                        onClick = {
+                                            addTargetId = p.id
+                                            showPlaylistTargets = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                val items = state.entries
+                                    .filter { !it.isDirectory }
+                                    .map { e ->
+                                        PlaylistItem(
+                                            title = e.name,
+                                            url = e.url,
+                                            sourceKey = state.selectedKey.orEmpty(),
+                                            size = e.size,
+                                            lastModified = e.lastModified,
+                                            durationMs = e.durationMs,
+                                        )
+                                    }
+                                if (items.isEmpty()) {
+                                    Toast.makeText(context, "当前没有可加入的视频", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val targetBefore = playlistTargetName(playlists, addTargetId)
+                                    store.addToPlaylist(addTargetId, items)
+                                    playlists = store.playlists()
+                                    val targetName = playlistTargetName(playlists, addTargetId)
+                                    Toast.makeText(
+                                        context,
+                                        "已加入 ${items.size} 个视频到「$targetName」",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                    if (targetBefore != targetName) showPlaylistTargets = false
+                                }
+                            },
+                        ) { Text("全部加入播放列表") }
+                        TextButton(
+                            enabled = state.entries.any { !it.isDirectory },
+                            onClick = {
+                                val pick = state.entries.filter { !it.isDirectory }.randomOrNull()
+                                if (pick == null) {
+                                    Toast.makeText(context, "当前没有可播放的视频", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    store.setPlaybackMode(PlaybackMode.SHUFFLE)
+                                    onPlay(
+                                        PlayerRequest(
+                                            title = pick.name,
+                                            url = pick.url,
+                                            headers = vm.headersForCurrent(),
+                                            subtitles = findSubtitlesFor(pick, state.rawEntries),
+                                            sourceKey = state.selectedKey.orEmpty(),
+                                            fromAllVideos = true,
+                                        ),
+                                    )
+                                }
+                            },
+                        ) { Text("随机播放全部") }
+                    }
+                }
+            }
+        }
 
         OutlinedTextField(
             value = state.query,
@@ -335,6 +538,7 @@ fun LibraryScreen(
                                     headers = vm.headersForCurrent(),
                                     subtitles = findSubtitlesFor(entry, state.rawEntries),
                                     sourceKey = state.selectedKey ?: "",
+                                    fromAllVideos = inAllVideos,
                                 ),
                             )
                         }
@@ -351,9 +555,13 @@ fun LibraryScreen(
                         gridItems(state.entries, key = { it.url }) { entry ->
                             MediaGridCard(
                                 entry = entry,
+                                history = history,
                                 onClick = { onEntryClick(entry) },
-                                onLongClick = if (atDeviceVideoRoot && entry.isDeviceVideoFolder()) {
-                                    { onRequestExcludeFolder(entry) }
+                                onLongClick = if (
+                                    (atFolderRoot && entry.isDeviceVideoFolder()) ||
+                                    (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
+                                ) {
+                                    { longPressAction(entry) }
                                 } else {
                                     null
                                 },
@@ -376,12 +584,16 @@ fun LibraryScreen(
                                             headers = vm.headersForCurrent(),
                                             subtitles = findSubtitlesFor(entry, state.rawEntries),
                                             sourceKey = state.selectedKey ?: "",
+                                            fromAllVideos = inAllVideos,
                                         ),
                                     )
                                 }
                             },
-                            onLongClick = if (atDeviceVideoRoot && entry.isDeviceVideoFolder()) {
-                                { onRequestExcludeFolder(entry) }
+                            onLongClick = if (
+                                (atFolderRoot && entry.isDeviceVideoFolder()) ||
+                                (!entry.isDirectory && state.isLocal && entry.url.startsWith("content://"))
+                            ) {
+                                { longPressAction(entry) }
                             } else {
                                 null
                             },
@@ -444,7 +656,157 @@ fun LibraryScreen(
             },
         )
     }
+
+    // [T04] 本地视频长按操作菜单：加入播放列表 / 查看详情 / 删除文件
+    actionEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { actionEntry = null },
+            title = { Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    TextButton(
+                        onClick = {
+                            actionEntry = null
+                            addToPlaylistEntry = entry
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("加入播放列表") }
+                    TextButton(
+                        onClick = {
+                            actionEntry = null
+                            detailEntry = entry
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("查看详情") }
+                    TextButton(
+                        onClick = {
+                            actionEntry = null
+                            deleteConfirmEntry = entry
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("删除文件", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { actionEntry = null }) { Text("取消") }
+            },
+        )
+    }
+
+    addToPlaylistEntry?.let { entry ->
+        val currentLists = store.playlists()
+        AlertDialog(
+            onDismissRequest = { addToPlaylistEntry = null },
+            title = { Text("加入播放列表") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "选择要加入的播放列表（默认「${SettingsStore.DEFAULT_PLAYLIST_NAME}」）：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    currentLists.forEach { p ->
+                        TextButton(
+                            onClick = {
+                                store.addToPlaylist(
+                                    p.id,
+                                    listOf(
+                                        PlaylistItem(
+                                            title = entry.name,
+                                            url = entry.url,
+                                            sourceKey = state.selectedKey.orEmpty(),
+                                            size = entry.size,
+                                            lastModified = entry.lastModified,
+                                            durationMs = entry.durationMs,
+                                        ),
+                                    ),
+                                )
+                                playlists = store.playlists()
+                                addToPlaylistEntry = null
+                                Toast.makeText(
+                                    context,
+                                    "已加入「${p.name}」",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("${p.name}（${p.items.size}）", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { addToPlaylistEntry = null }) { Text("取消") }
+            },
+        )
+    }
+
+    detailEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { detailEntry = null },
+            title = { Text("视频详情") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    DetailLine("标题", entry.name)
+                    DetailLine("大小", formatSize(entry.size).ifBlank { "—" })
+                    DetailLine(
+                        "时长",
+                        if (entry.durationMs > 0L) formatTime(entry.durationMs / 1000.0) else "—",
+                    )
+                    DetailLine("修改时间", formatEntryDate(entry.lastModified).ifBlank { "—" })
+                    DetailLine("URI", entry.url)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailEntry = null }) { Text("关闭") }
+            },
+        )
+    }
+
+    deleteConfirmEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmEntry = null },
+            title = { Text("删除文件？") },
+            text = {
+                Text(
+                    "将永久删除「${entry.name}」（${formatSize(entry.size)}）。\n\n" +
+                        "此操作不可撤销；Android 10+ 可能需要系统弹窗再次确认。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteConfirmEntry = null
+                        startDelete(entry)
+                    },
+                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmEntry = null }) { Text("取消") }
+            },
+        )
+    }
 }
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+private fun playlistTargetName(playlists: List<Playlist>, id: String): String =
+    playlists.firstOrNull { it.id == id }?.name
+        ?: playlists.firstOrNull()?.name
+        ?: SettingsStore.DEFAULT_PLAYLIST_NAME
 
 private fun titleFromUrl(url: String): String {
     val trimmed = url.trim()
@@ -586,13 +948,40 @@ private fun VideoThumbnailBox(
 private fun MediaEntry.isDeviceVideoFolder(): Boolean =
     isDirectory && url.startsWith(LocalRepository.DEVICE_VIDEOS_BUCKET_PREFIX)
 
+// [T04] 按 url 匹配历史记录：缩略图进度条与「已看完」角标
+private fun entryDurationSeconds(entry: MediaEntry, h: HistoryEntry?): Double =
+    when {
+        h != null && h.duration > 0.0 -> h.duration
+        entry.durationMs > 0L -> entry.durationMs / 1000.0
+        else -> 0.0
+    }
+
+private fun entryProgress(entry: MediaEntry, history: List<HistoryEntry>): Float {
+    if (entry.isDirectory) return 0f
+    val h = history.firstOrNull { it.url == entry.url } ?: return 0f
+    val dur = entryDurationSeconds(entry, h)
+    if (dur <= 0.0) return 0f
+    return (h.position / dur).coerceIn(0.0, 1.0).toFloat()
+}
+
+private fun entryFinished(entry: MediaEntry, history: List<HistoryEntry>): Boolean {
+    if (entry.isDirectory) return false
+    val h = history.firstOrNull { it.url == entry.url } ?: return false
+    val dur = entryDurationSeconds(entry, h)
+    if (h.duration > 0.0 && h.position >= h.duration - 5.0) return true
+    return dur > 0.0 && h.position / dur >= 0.95
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaGridCard(
     entry: MediaEntry,
+    history: List<HistoryEntry> = emptyList(),
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val progress = entryProgress(entry, history)
+    val finished = entryFinished(entry, history)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -602,13 +991,44 @@ private fun MediaGridCard(
         ),
     ) {
         Column(Modifier.padding(8.dp)) {
-            VideoThumbnailBox(
-                entry = entry,
-                modifier = Modifier
+            // [PATCH-09] 缩略图比例改为 1:1；[T04] 底部进度条 + 右上角「已看完」角标
+            Box(
+                Modifier
                     .fillMaxWidth()
-                    // [PATCH-09] 缩略图比例改为 1:1
                     .aspectRatio(1f),
-            )
+            ) {
+                VideoThumbnailBox(
+                    entry = entry,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (progress > 0f) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        trackColor = Color.Black.copy(alpha = 0.35f),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (finished) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            "已看完",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(6.dp))
             Text(
                 entry.name,
@@ -622,6 +1042,7 @@ private fun MediaGridCard(
                 listOfNotNull(
                     fileExt(entry.name).uppercase().ifBlank { null },
                     formatSize(entry.size).ifBlank { null },
+                    if (entry.durationMs > 0L) formatTime(entry.durationMs / 1000.0) else null,
                 ).joinToString(" · ")
             }
             if (sub.isNotBlank()) {
@@ -672,6 +1093,7 @@ private fun MediaRow(
                 listOfNotNull(
                     fileExt(entry.name).uppercase().ifBlank { null },
                     formatSize(entry.size).ifBlank { null },
+                    if (entry.durationMs > 0L) formatTime(entry.durationMs / 1000.0) else null,
                     date,
                 ).joinToString(" · ")
             }

@@ -1,6 +1,7 @@
 package com.bbfg.player.player
 
 import com.bbfg.player.data.AudioTrack
+import com.bbfg.player.data.ChapterItem
 import com.bbfg.player.data.SubtitleTrack
 
 data class PlayerState(
@@ -42,4 +43,13 @@ data class PlayerState(
     val lsfgFlowMs: Double = 0.0,
     val lsfgFusionMs: Double = 0.0,
     val lsfgError: String? = null,
+    // [T05] 章节 / AB 循环 / 字幕位置与编码 / 次字幕 / 画面比例
+    val chapters: List<ChapterItem> = emptyList(),
+    val currentChapter: Int = -1,
+    val abLoopA: Double? = null,
+    val abLoopB: Double? = null,
+    val subPos: Int = 100,
+    val secondarySubId: String = "no",
+    val subCodepage: String = "auto",
+    val aspectMode: String = "fit",
 )
