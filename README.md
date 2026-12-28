@@ -2,13 +2,13 @@
 
 > BB-fgplayer（原 MPV-FXFG Standalone / BBplayer）——基于 Android MPV + Frayxel（FXFG）Vulkan Compute 实时插帧的独立归档与可复现构建仓库（非 Fork），锁定上游工程，防止后续仓库变动或消失影响构建与溯源。
 
-## BB-fgplayer v1.1.0 更新摘要（2026-12-27，versionCode 10）
+## BB-fgplayer v1.2.0 更新摘要（2026-12-28，versionCode 11）
 
-- **品牌与包名**：项目、软件显示名、应用标签、主题、配置导出前缀、截图目录与 User-Agent 统一更名为 **BB-fgplayer**；Android `applicationId` / `namespace` 改为 `com.bbfg.player`（全新应用，不能覆盖安装旧 BBplayer，旧数据不会自动迁移）。
-- **播放器**：支持 360° 步进旋转并修复 90°/180° 转向跳变；全屏播放/暂停 3 秒自动隐藏 UI；进度条上方替换为 FXFG 快捷调试选项（着色器/光流）；默认开启插帧 2×、默认跟随系统方向；主界面启用 `FULL_SENSOR` 横屏与四向重力感应。
-- **媒体库**：自动扫描整机视频并按文件夹分类；默认 1:1 毛玻璃完整预览缩略图网格 + 纯文字列表模式（名称/大小/日期）；长按整机视频中的文件夹会弹出「是/否」确认框，仅点击「是」才排除；设置页仅保留「已排除的文件夹目录」入口，点进去可查看完整列表并逐个还原。
-- **品牌图标**：启用全新的 BB-fgplayer 应用图标（自适应图标 + 各密度 mipmap）。
-- **版本**：`versionName = 1.1.0`，`versionCode = 10`，`minSdk = 28`，`targetSdk/compileSdk = 35`，仅 `arm64-v8a`。
+- **播放列表与媒体库**：底部导航新增「播放列表」Tab（媒体库 / 播放列表 / 历史 / 设置），支持新建/重命名/删除/单项移除/清空确认、顺序与随机播放全部；整机视频新增「所有视频」扁平视图（含时长、全部加入播放列表、随机播放全部）；缩略图显示播放进度条与「已看完」角标；本地视频长按支持加入播放列表、查看详情与系统授权删除。
+- **播放器 UI 与控制**：修复侧边面板黑底黑字；倍速旁新增 4 种播放模式（单个循环 / 随机播放 / 顺序播放 / 列表循环）；自动隐藏延时 3 秒调整为 5 秒（解锁按钮同步 5 秒）；侧边面板新增播放队列与章节；新增防误触锁屏、画面比例（适应/填充/拉伸/16:9/4:3）与画中画（PiP）小窗。
+- **进阶观影与系统集成**：注册 `ACTION_VIEW`（`video/*`）支持外部应用直接打开视频；支持手动加载外挂字幕/音轨、字幕位置/编码/次字幕（双字幕）；新增软件音量增益 100%~200%、定时关闭、片头跳过、A-B 循环与逐帧步进。
+- **兼容性**：包名 `com.bbfg.player` 不变，可覆盖安装 v1.1.0；`PlayerRequestSaver` 兼容旧返回栈；播放列表为空自动创建「默认播放列表」（`id="default"`）；新增配置项 `playback_mode`、`playlists`、`volume_gain`、`sub_pos`、`sub_codepage`、`skip_intro_sec`。
+- **版本**：`versionName = 1.2.0`，`versionCode = 11`，`minSdk = 28`，`targetSdk/compileSdk = 35`，仅 `arm64-v8a`。
 
 > 以下开源溯源说明与历史修复/构建记录保留原 MPV-FXFG 名称与内容不变。
 
@@ -52,11 +52,11 @@ MPV-FXFG-Standalone/
 
 ## 2. APK 下载指引
 
-请前往本仓库的 **Releases** 页面下载最新 tag **`v1.1.0`** 下的附件（`arm64-v8a` Debug 构建，`applicationId = com.bbfg.player`）：
+请前往本仓库的 **Releases** 页面下载最新 tag **`v1.2.0`** 下的附件（`arm64-v8a` Debug 构建，`applicationId = com.bbfg.player`）：
 
 | 附件 | 用途 | 签名 |
 | --- | --- | --- |
-| `BB-fgplayer_1.1.0_vc10_debug_arm64-v8a.apk` | BB-fgplayer v1.1.0 最新测试包 | Android Debug 默认测试证书（v2） |
+| `BB-fgplayer_1.2.0_vc11_debug_arm64-v8a.apk` | BB-fgplayer v1.2.0 最新测试包 | Android Debug 默认测试证书（v2） |
 
 以下为更早的历史 Release（`v1.0.3-fxfg`，旧包名 `com.fxfg.mpvplayer`）附件，保留用于溯源：
 
