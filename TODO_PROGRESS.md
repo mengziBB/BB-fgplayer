@@ -58,3 +58,16 @@
   - 备注：P0 后 FXFG 抓帧不再使用 `panscan=1.0`，`captureSize()` 对 3840x1634 输出 `1920x816`；`[lsfg] start/active` 日志新增 `aspect`、`hwdec`、`hwdecCurrent`、`scale`、`deband`、`ditherDepth`，并保留 `video/rot/capture/mult/flow/perf/wide/timing/thermal` 字段；`[mpv-geom]` 增加 `video-aspect-override` 对照。`MpvConfManager` 默认 mpv.conf 注释补充画面比例策略及 panscan 说明；MoreSheet 与设置页插帧说明新增「高分辨率片源建议优先使用 2× + 全分辨率 + 标准着色器；高倍率可能因原生库算法限制出现残影」提示。
 - [x] 验证与构建（2026-12-28 画面拉伸修复 + UI 优化）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,135,479 字节（72.61 MB），SHA-256 `2B5506D0EF3264EC6480C8A586D178F11EBC5E0D860ADC8B9DFC8A322FC11C2C`；已复制到桌面 `BB-fgplayer_1.2.0_vc11_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+### 2026-12-28 追加：快捷栏文字说明 + 自动隐藏 8 秒 + 画中画/更多入口调整
+
+- [x] 快捷栏按钮全部补充文字说明
+  - 备注：`PlayerScreen` 进度条上方快捷栏的章节、播放列表、字幕、音轨、旋转、锁屏全部由纯 `IconButton` 改为 `TextButton`（图标 20dp + 文字，最小高度 48dp，`FlowRow` 自动换行）；播放列表文案与入口统一为「播放列表」，旋转显示「旋转」，锁屏显示「锁屏」。
+- [x] 控制栏自动隐藏延长至 8 秒
+  - 备注：`controlsVisible` 自动隐藏 `LaunchedEffect` 的 `delay` 由 5,000ms 改为 8,000ms（仅控制栏；解锁按钮与提示仍为 5 秒）；交互计数 `poke()` 仍会重置 8 秒倒计时。
+- [x] 画中画入口移至快捷栏
+  - 备注：移除右上角标题栏的 `CircleIconButton(PictureInPictureAlt)`，在进度条上方快捷栏新增「画中画」`TextButton`（图标 + 文字，最小高度 48dp），沿用原 `onEnterPip` 逻辑。
+- [x] 「更多选项面板」入口增强显眼度
+  - 备注：右上角入口改为圆角边框按钮（1.5dp 85% 白描边 + 半透明黑底 + 最小高度 48dp），三点图标由 22dp 放大到 32dp，并在右侧标注「更多选项面板」。
+- [x] 验证与构建（追加改动）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，77,384,051 字节（73.80 MB），SHA-256 `C6BABEB4DC25D43A46E3714B2BED8078485E9D72227FF3E19BBD169A845C64BE`；已复制到桌面 `BB-fgplayer_1.2.0_vc11_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

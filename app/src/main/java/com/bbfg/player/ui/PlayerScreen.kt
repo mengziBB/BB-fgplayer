@@ -28,6 +28,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -175,7 +176,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var siblingIndex by remember { mutableStateOf(-1) }
     var loaded by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
-    // [PATCH-02] UI 交互触发计数，每次操作递增以重置 3 秒自动隐藏倒计时
+    // [PATCH-02] UI 交互触发计数，每次操作递增以重置 8 秒自动隐藏倒计时
     var controlsInteraction by remember { mutableStateOf(0) }
     var sheet by remember { mutableStateOf(PlayerSheet.None) }
     var resumePrompt by remember { mutableStateOf<Double?>(null) }
@@ -483,10 +484,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
     }
 
-    // [PATCH-02] 全屏播放或暂停期间，无弹层打开时 5 秒自动隐藏 UI
+    // [PATCH-02] 全屏播放或暂停期间，无弹层打开时 8 秒自动隐藏 UI
     LaunchedEffect(controlsVisible, controlsInteraction, sheet, state.paused) {
         if (controlsVisible && sheet == PlayerSheet.None) {
-            delay(5_000)
+            delay(8_000)
             controlsVisible = false
         }
     }
@@ -1919,22 +1920,30 @@ private fun PlayerControls(
                         )
                     }
                 }
-                // [T07] 画中画入口
-                CircleIconButton(onClick = onEnterPip) {
-                    Icon(
-                        Icons.Filled.PictureInPictureAlt,
-                        contentDescription = "小窗播放",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Spacer(Modifier.size(6.dp))
-                CircleIconButton(onClick = { onOpenSheet(PlayerSheet.More) }) {
+                // [2026-12-28] 更多入口：增加边框与文字标注，并放大三点图标，避免不显眼
+                val moreShape = RoundedCornerShape(14.dp)
+                Row(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(moreShape)
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), moreShape)
+                        .clickable { onOpenSheet(PlayerSheet.More) }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Icon(
                         Icons.Filled.MoreVert,
                         contentDescription = "更多",
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    Text(
+                        "更多选项面板",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
                     )
                 }
             }
@@ -2058,58 +2067,103 @@ private fun PlayerControls(
                         Spacer(Modifier.size(4.dp))
                         Text("截图", color = Color.White)
                     }
+                    // [T07] 画中画入口：从右上角移入进度条上方快捷栏，与其它功能一起排列
+                    TextButton(
+                        onClick = onEnterPip,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.PictureInPictureAlt,
+                            contentDescription = "小窗播放（画中画）",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text("画中画", color = Color.White)
+                    }
+                    // [2026-12-28] 快捷栏所有按钮统一「图标 + 文字」，避免只靠图标猜测功能
                     // [T09] 章节入口：仅在当前视频有章节时显示
                     if (state.chapters.isNotEmpty()) {
-                        IconButton(onClick = { onOpenSheet(PlayerSheet.Chapters) }) {
+                        TextButton(
+                            onClick = { onOpenSheet(PlayerSheet.Chapters) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Icon(
                                 Icons.Filled.FormatListNumbered,
                                 contentDescription = "章节",
                                 tint = Color.White,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                             )
+                            Spacer(Modifier.size(4.dp))
+                            Text("章节", color = Color.White)
                         }
                     }
-                    // [T06] 播放队列入口
-                    IconButton(onClick = { onOpenSheet(PlayerSheet.Playlist) }) {
+                    // [T06] 播放列表入口
+                    TextButton(
+                        onClick = { onOpenSheet(PlayerSheet.Playlist) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(
                             Icons.Filled.QueueMusic,
-                            contentDescription = "播放队列",
+                            contentDescription = "播放列表",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
+                        Spacer(Modifier.size(4.dp))
+                        Text("播放列表", color = Color.White)
                     }
-                    IconButton(onClick = { onOpenSheet(PlayerSheet.Subtitle) }) {
+                    TextButton(
+                        onClick = { onOpenSheet(PlayerSheet.Subtitle) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(
                             Icons.Filled.Subtitles,
                             contentDescription = "字幕",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
+                        Spacer(Modifier.size(4.dp))
+                        Text("字幕", color = Color.White)
                     }
-                    IconButton(onClick = { onOpenSheet(PlayerSheet.Audio) }) {
+                    TextButton(
+                        onClick = { onOpenSheet(PlayerSheet.Audio) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(
                             Icons.Filled.Audiotrack,
                             contentDescription = "音轨",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
+                        Spacer(Modifier.size(4.dp))
+                        Text("音轨", color = Color.White)
                     }
-                    IconButton(onClick = onRotate) {
+                    TextButton(
+                        onClick = onRotate,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(
                             Icons.Filled.ScreenRotation,
                             contentDescription = "旋转屏幕",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
+                        Spacer(Modifier.size(4.dp))
+                        Text("旋转", color = Color.White)
                     }
                     // [T07] 防误触锁屏
-                    IconButton(onClick = onToggleLock) {
+                    TextButton(
+                        onClick = onToggleLock,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(
                             Icons.Filled.Lock,
                             contentDescription = "锁屏",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
+                        Spacer(Modifier.size(4.dp))
+                        Text("锁屏", color = Color.White)
                     }
                 }
                 // [2026-12-28 P1] 进度条缩短并居中，避免横跨整屏
