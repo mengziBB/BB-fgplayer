@@ -117,3 +117,12 @@
   - 备注：`SettingsStore.dynamicColor()` 默认恢复 `true`，`ThemeState.dynamic`、`LsfgTheme(dynamicColor = true)`、`SettingsViewModel` 重置默认同步恢复为 `true`；Android 12+ 默认跟随壁纸取色，用户关闭后使用内置青绿/深色配色；`README.md` 已同步更新。
 - [x] 验证与构建（修复后）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,097,779 字节（72.57 MB），SHA-256 `48C9588B6D776F99E304FA88F97D756960FE2B4727FA3F25C620337B97A2C930`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+### 2026-12-28 收尾：播放页操作区偏蓝色调 + 按钮间距放宽
+
+- [x] 进度条上方操作按钮间距放宽
+  - 备注：`PlayerScreen` 操作面板两行 `FlowRow` 水平间距由 8dp 增至 12dp、垂直间距由 8dp 增至 11dp，面板内边距 14dp/11dp、面板最大宽度 1040dp，按钮不再拥挤。
+- [x] 操作区整体色调偏蓝
+  - 备注：面板底色由 `0xFF10282A` 深绿改为 `0xFF101F30` 深蓝（90%）、描边改为天蓝 `0xFF8FD6FF`（34%）；`PanelActionChip` 新增未选中/选中容器与描边颜色参数，`PlayerActionChip` 统一传入蓝调（未选中 `0xB8D9F2` 10% 底/30% 边，选中 `0xFF1E6FA8` 底 + `0xFF8FD6FF` 边）；顶部插帧栏保持青绿不变。
+- [x] 验证与构建（收尾）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,098,247 字节（72.57 MB），SHA-256 `B8F8759312CE4BDCF617F78BC72F2BB3E90FC41455FB9E80063DAB86C46F5083`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a.apk` 并清理工作区 APK；未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。

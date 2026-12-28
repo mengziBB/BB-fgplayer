@@ -79,6 +79,7 @@ internal fun PanelFilterChip(
  * [2026-12-28] 播放页操作按钮 Chip：与 [PanelFilterChip] 共用同一套圆角、胶囊底色与描边，
  * 并使用相同的工具栏尺寸（52dp 高、15sp 文字），让播放页顶部插帧选项与进度条上方操作按钮
  * 视觉完全统一。selected=true 时复用高亮主题（用于已开启的跳片头尾等状态）。
+ * 可通过颜色参数微调局部色相（如播放页操作区整体偏蓝）。
  */
 @Composable
 internal fun PanelActionChip(
@@ -87,6 +88,10 @@ internal fun PanelActionChip(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
+    unselectedContainerColor: Color = PanelChipUnselectedContainer,
+    unselectedBorderColor: Color = PanelChipUnselectedBorder,
+    selectedContainerColor: Color = PanelChipSelectedContainer,
+    selectedBorderColor: Color = PanelChipSelectedBorder,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     FilterChip(
@@ -110,9 +115,9 @@ internal fun PanelActionChip(
         },
         shape = RoundedCornerShape(50),
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = PanelChipUnselectedContainer,
+            containerColor = unselectedContainerColor,
             labelColor = PanelChipUnselectedText,
-            selectedContainerColor = PanelChipSelectedContainer,
+            selectedContainerColor = selectedContainerColor,
             selectedLabelColor = Color.White,
             disabledContainerColor = Color.White.copy(alpha = 0.04f),
             disabledLabelColor = Color.White.copy(alpha = 0.3f),
@@ -121,8 +126,8 @@ internal fun PanelActionChip(
             width = 1.dp,
             color = when {
                 !enabled -> Color.White.copy(alpha = 0.12f)
-                selected -> PanelChipSelectedBorder
-                else -> PanelChipUnselectedBorder
+                selected -> selectedBorderColor
+                else -> unselectedBorderColor
             },
         ),
     )

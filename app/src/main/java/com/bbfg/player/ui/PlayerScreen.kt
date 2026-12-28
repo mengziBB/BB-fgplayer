@@ -1979,21 +1979,22 @@ private fun PlayerControls(
                 // 第一行 6 个（无章节时 5 个），第二行 5 个；两行各自居中。
                 val actionPanelShape = RoundedCornerShape(20.dp)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    // [2026-12-28] 操作区整体偏蓝一点（深蓝底 + 天蓝描边），并放宽按钮间距避免拥挤
                     Column(
                         Modifier
-                            .widthIn(max = 980.dp)
+                            .widthIn(max = 1040.dp)
                             .fillMaxWidth()
                             .clip(actionPanelShape)
-                            .background(Color(0xFF10282A).copy(alpha = 0.86f))
-                            .border(1.dp, Color(0xFF66FFF2).copy(alpha = 0.28f), actionPanelShape)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .background(Color(0xFF101F30).copy(alpha = 0.90f))
+                            .border(1.dp, Color(0xFF8FD6FF).copy(alpha = 0.34f), actionPanelShape)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
                         FlowRow(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(11.dp),
                         ) {
                             PlayerActionChip(
                                 text = "${"%.2g".format(state.speed)}×",
@@ -2036,8 +2037,8 @@ private fun PlayerControls(
                         }
                         FlowRow(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(11.dp),
                         ) {
                             // [T06] 播放列表入口
                             PlayerActionChip(
@@ -2095,11 +2096,16 @@ private fun PlayerActionChip(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
 ) {
+    // [2026-12-28] 进度条上方操作区统一偏蓝色调（与顶部青绿插帧栏区分）
     PanelActionChip(
         text = text,
         onClick = onClick,
         selected = selected,
         modifier = modifier,
+        unselectedContainerColor = Color(0xFFB8D9F2).copy(alpha = 0.10f),
+        unselectedBorderColor = Color(0xFFB8D9F2).copy(alpha = 0.30f),
+        selectedContainerColor = Color(0xFF1E6FA8),
+        selectedBorderColor = Color(0xFF8FD6FF),
         leadingIcon = {
             Icon(
                 icon,
