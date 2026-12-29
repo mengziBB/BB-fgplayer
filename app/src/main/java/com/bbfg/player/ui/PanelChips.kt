@@ -92,13 +92,14 @@ internal fun PanelActionChip(
     unselectedBorderColor: Color = PanelChipUnselectedBorder,
     selectedContainerColor: Color = PanelChipSelectedContainer,
     selectedBorderColor: Color = PanelChipSelectedBorder,
+    minHeight: Dp = PanelToolbarChipHeight,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     FilterChip(
         selected = selected,
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = PanelToolbarChipHeight),
+        modifier = modifier.heightIn(min = minHeight),
         leadingIcon = leadingIcon,
         label = {
             Text(

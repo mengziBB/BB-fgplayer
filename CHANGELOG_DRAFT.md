@@ -34,3 +34,19 @@
 - `player/MpvController.kt`：运行时默认字段对齐新默认组合：`fgFillDisplay = false`（固定 2×，原默认字段为 true）、`fgWideMotion = true`（原默认 false）；`fgMultiplier=2`、`fgHalfFlow=false`、`fgPerformance=false` 保持。`fgConfig = FrameGenConfig()` 与 `SettingsViewModel` 状态默认值随 `FrameGenConfig` 自动生效。
 - 说明：已通过界面/配置保存过 `fg_wide_motion`、`fg_fill` 等键的旧用户保持其已有显式选择，不被强制覆盖；新安装或未保存过该配置的用户默认即为「2× + 标准 + 全分辨率 + 宽域运动」。
 - 验证结果：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,450,606 字节（约 72.91 MB），SHA-256 `ED13DD9E3381BF96F30B85D4C7F44380FD4970F597D1B3FD4B18095A5509A913`；已覆盖复制到桌面 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a_20261229_batch2.apk`。
+
+## 第 3 次修改：手机端与平板统一自适应布局（2026-12-29）
+
+- 新增 `ui/WindowLayout.kt`：`rememberWindowLayout()` 读取 `LocalConfiguration.current`，返回 `WindowLayout(isCompactWidth = widthDp < 600, isShortHeight = heightDp < 480)`，平板与手机共用一套布局，仅在轻量断点处微调。
+- `PlayerScreen.kt`：
+  - 顶部插帧栏由 FlowRow 自动换行改为单行 `horizontalScroll` Row，全部 8 个 Chip（含无伪影 mpv 原生档位）仍常驻表面，手机竖屏/横屏固定占 1 行；
+  - 右上角「更多选项面板」按钮在 compact/shortHeight 时收窄内边距（12→8dp）、图标 32→28dp、文案缩短为「更多」，平板保持完整样式；
+  - 底部 11 个快捷按钮由两行 FlowRow 改为单行 `horizontalScroll` Row，全部保留（倍速、播放模式、跳片头尾、截图、画中画、章节、播放列表、字幕、音轨、旋转、防误触锁屏）；compact/shortHeight 时按钮最小高度 52→44dp、面板内边距与按钮间距收紧（14/11→10/7dp、12→8dp）；
+  - `PrimaryPlaybackRow` 在 shortHeight 时播放/暂停 68→56dp、上/下一集 52→44dp、间距 32→24dp，平板保持原尺寸；
+  - `PlayerSidePanel` 宽度自适应：compact 竖屏 92% 宽、shortHeight 横屏 `min(72%, 420dp)`、其余平板/宽屏保持 50% 宽，内部深底白字与滚动逻辑不变；
+  - 右上角信息胶囊（帧率 + 电量 + 时间）在 compact/shortHeight 时水平内边距 9→6dp、胶囊间距 6→4dp，开关与避让逻辑不变。
+- `LibraryScreen.kt`：compact 宽度固定 `GridCells.Fixed(2)`（小屏稳定两列），网格边距/间距 12/10→8/8dp，`MediaGridCard` 内边距 8→6dp；平板/横屏维持 `GridCells.Adaptive(150.dp)`。
+- `PlaylistScreen.kt`：工具栏 3 个胶囊按钮改 `FlowRow` 自动换行（窄屏间距 6dp）；多选操作栏窄屏收紧按钮水平内边距 12→6dp，「取消全选/批量移出」精简为「取消/移出」。
+- `SettingsScreen.kt`：「更新检查」卡片窄屏时「检查更新」按钮排在版本说明下方（纵向 Column），宽屏保持横向 Row；诊断日志 4 个按钮改 `FlowRow` 自动换行；其余顺序与逻辑不变。
+- `AppRoot.kt` 底部 4 Tab 导航未改动；未改动任何播放/FXFG/锁屏/电量逻辑；未隐藏任何顶部或底部常用按钮。
+- 验证结果：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,285,486 字节（约 72.75 MB），SHA-256 `0163FA14ACA2C57A959AF5312203FA149AC349F110F5EDD1AAB66A02ACC1DA76`；已复制桌面 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a_20261229_phone.apk`，并按约定清理工作区 APK。

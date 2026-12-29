@@ -37,6 +37,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -170,6 +172,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     val settings = app.settings
     val state by MpvController.state.collectAsStateWithLifecycle()
     val view = LocalView.current
+    val screenLayout = rememberWindowLayout()
 
     BackHandler { onBack() }
 
@@ -1384,23 +1387,24 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         if (fpsOverlayEnabled && (state.playing || !pipActive)) {
             val isTop = fpsOverlayPosition.startsWith("top_")
             val isBottom = fpsOverlayPosition.startsWith("bottom_")
+            val compactOverlay = screenLayout.isCompactWidth || screenLayout.isShortHeight
             Row(
                 modifier = Modifier
                     .align(fpsOverlayAlignment(fpsOverlayPosition))
-                    .padding(12.dp)
+                    .padding(if (compactOverlay) 8.dp else 12.dp)
                     .padding(
                         top = if (isTop && controlsVisible) 52.dp else 0.dp,
                         bottom = if (isBottom && controlsVisible) 138.dp else 0.dp,
                     ),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactOverlay) 4.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (state.playing) {
-                    FpsBadge(base = lsfgBaseFps, delivered = presentFps)
+                    FpsBadge(base = lsfgBaseFps, delivered = presentFps, compact = compactOverlay)
                 }
                 if (!pipActive) {
-                    BatteryBadge(percent = batteryPercent, charging = batteryCharging)
-                    ClockBadge(text = clockText)
+                    BatteryBadge(percent = batteryPercent, charging = batteryCharging, compact = compactOverlay)
+                    ClockBadge(text = clockText, compact = compactOverlay)
                 }
             }
         }
@@ -1909,7 +1913,12 @@ private fun fpsOverlayAlignment(position: String): Alignment = when (position) {
 }
 
 @Composable
-private fun FpsBadge(base: Double, delivered: Double, modifier: Modifier = Modifier) {
+private fun FpsBadge(
+    base: Double,
+    delivered: Double,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
     val source = base.roundToInt()
     val output = delivered.roundToInt()
     if (source <= 0 && output <= 0) return
@@ -1924,7 +1933,7 @@ private fun FpsBadge(base: Double, delivered: Double, modifier: Modifier = Modif
     Row(
         modifier = modifier
             .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(horizontal = 9.dp, vertical = 3.dp),
+            .padding(horizontal = if (compact) 6.dp else 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(6.dp).background(dotColor, CircleShape))
@@ -1942,7 +1951,12 @@ private fun FpsBadge(base: Double, delivered: Double, modifier: Modifier = Modif
 
 /** [2026-12-29 S3] 电量胶囊：充电中浅绿 ⚡xx%，未充电 ≤20% 橙色，其余白色。 */
 @Composable
-private fun BatteryBadge(percent: Int, charging: Boolean, modifier: Modifier = Modifier) {
+private fun BatteryBadge(
+    percent: Int,
+    charging: Boolean,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
     val text = if (charging) "⚡${percent}%" else "${percent}%"
     val color = when {
         charging -> Color(0xFF69F0AE)
@@ -1952,7 +1966,7 @@ private fun BatteryBadge(percent: Int, charging: Boolean, modifier: Modifier = M
     Row(
         modifier = modifier
             .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(horizontal = 9.dp, vertical = 3.dp),
+            .padding(horizontal = if (compact) 6.dp else 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1968,11 +1982,11 @@ private fun BatteryBadge(percent: Int, charging: Boolean, modifier: Modifier = M
 
 /** [2026-12-29 补充] 24 小时制时间胶囊（HH:mm），与电量/帧率胶囊同款样式。 */
 @Composable
-private fun ClockBadge(text: String, modifier: Modifier = Modifier) {
+private fun ClockBadge(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
     Row(
         modifier = modifier
             .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(horizontal = 9.dp, vertical = 3.dp),
+            .padding(horizontal = if (compact) 6.dp else 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -2015,6 +2029,8 @@ private fun PlayerControls(
     onNext: () -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit,
 ) {
+    val layout = rememberWindowLayout()
+    val compactControls = layout.isCompactWidth || layout.isShortHeight
     Box(
         Modifier
             .fillMaxSize()
@@ -2092,18 +2108,18 @@ private fun PlayerControls(
                         .background(Color.Black.copy(alpha = 0.48f))
                         .border(1.5.dp, Color.White.copy(alpha = 0.85f), moreShape)
                         .clickable { onOpenSheet(PlayerSheet.More) }
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = if (compactControls) 8.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         Icons.Filled.MoreVert,
                         contentDescription = "更多",
                         tint = Color.White,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(if (compactControls) 28.dp else 32.dp),
                     )
                     Spacer(Modifier.size(4.dp))
                     Text(
-                        "更多选项面板",
+                        if (compactControls) "更多" else "更多选项面板",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -2112,11 +2128,15 @@ private fun PlayerControls(
             }
 
             // [PATCH-03] FXFG 快捷调试选项（开关/倍率/着色器变体/光流分辨率）
-            // [2026-12-28] 插帧选项整行上移到屏幕顶部标题栏下方，把进度条上方留给播放操作按钮
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 2.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            // [2026-12-29 手机适配] 改为单行横向滚动 Row，全部 Chip 保留在表面、固定只占 1 行高度
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 2.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 顶部插帧选项不常点击：使用 40dp 高 / 13sp 字的紧凑 Chip，避免喧宾夺主
                 PanelFilterChip(
@@ -2185,101 +2205,105 @@ private fun PlayerControls(
             Spacer(Modifier.weight(1f))
 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                // [2026-12-28] 操作按钮放入带底色与描边的圆角面板，固定均衡拆成两行：
-                // 第一行 6 个（无章节时 5 个），第二行 5 个；两行各自居中。
+                // [2026-12-29 手机适配] 平板与手机统一为单行横向滚动操作栏，11 个快捷按钮全部保留
                 val actionPanelShape = RoundedCornerShape(20.dp)
+                val actionGap = if (compactControls) 8.dp else 12.dp
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    // [2026-12-28] 操作区整体偏蓝一点（深蓝底 + 天蓝描边），并放宽按钮间距避免拥挤
-                    Column(
-                        Modifier
+                    // 操作区整体偏蓝：深蓝底 + 天蓝描边；窄屏时收紧高度/内边距/间距
+                    Row(
+                        modifier = Modifier
                             .widthIn(max = 1040.dp)
                             .fillMaxWidth()
                             .clip(actionPanelShape)
                             .background(Color(0xFF101F30).copy(alpha = 0.90f))
                             .border(1.dp, Color(0xFF8FD6FF).copy(alpha = 0.34f), actionPanelShape)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(11.dp),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(
+                                horizontal = if (compactControls) 10.dp else 14.dp,
+                                vertical = if (compactControls) 7.dp else 11.dp,
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(actionGap),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FlowRow(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(11.dp),
-                        ) {
+                        PlayerActionChip(
+                            text = "${"%.2g".format(state.speed)}×",
+                            icon = Icons.Filled.Speed,
+                            onClick = { onOpenSheet(PlayerSheet.Speed) },
+                            compact = compactControls,
+                        )
+                        // [2026-12-28] 播放模式改为弹出选项面板，不再循环切换
+                        PlayerActionChip(
+                            text = playbackMode.label,
+                            icon = playbackModeIcon(playbackMode),
+                            onClick = onOpenPlaybackMode,
+                            compact = compactControls,
+                        )
+                        // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
+                        PlayerActionChip(
+                            text = "跳片头尾",
+                            icon = Icons.Filled.SkipNext,
+                            onClick = onOpenSkipMarkers,
+                            selected = skipMarkersActive,
+                            compact = compactControls,
+                        )
+                        // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
+                        PlayerActionChip(
+                            text = "截图",
+                            icon = Icons.Filled.PhotoCamera,
+                            onClick = onScreenshot,
+                            compact = compactControls,
+                        )
+                        // [T07] 画中画入口
+                        PlayerActionChip(
+                            text = "画中画",
+                            icon = Icons.Filled.PictureInPictureAlt,
+                            onClick = onEnterPip,
+                            compact = compactControls,
+                        )
+                        // [T09] 章节入口：仅在当前视频有章节时显示
+                        if (state.chapters.isNotEmpty()) {
                             PlayerActionChip(
-                                text = "${"%.2g".format(state.speed)}×",
-                                icon = Icons.Filled.Speed,
-                                onClick = { onOpenSheet(PlayerSheet.Speed) },
-                            )
-                            // [2026-12-28] 播放模式改为弹出选项面板，不再循环切换
-                            PlayerActionChip(
-                                text = playbackMode.label,
-                                icon = playbackModeIcon(playbackMode),
-                                onClick = onOpenPlaybackMode,
-                            )
-                            // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
-                            PlayerActionChip(
-                                text = "跳片头尾",
-                                icon = Icons.Filled.SkipNext,
-                                onClick = onOpenSkipMarkers,
-                                selected = skipMarkersActive,
-                            )
-                            // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
-                            PlayerActionChip(
-                                text = "截图",
-                                icon = Icons.Filled.PhotoCamera,
-                                onClick = onScreenshot,
-                            )
-                            // [T07] 画中画入口
-                            PlayerActionChip(
-                                text = "画中画",
-                                icon = Icons.Filled.PictureInPictureAlt,
-                                onClick = onEnterPip,
-                            )
-                            // [T09] 章节入口：仅在当前视频有章节时显示
-                            if (state.chapters.isNotEmpty()) {
-                                PlayerActionChip(
-                                    text = "章节",
-                                    icon = Icons.Filled.FormatListNumbered,
-                                    onClick = { onOpenSheet(PlayerSheet.Chapters) },
-                                )
-                            }
-                        }
-                        FlowRow(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(11.dp),
-                        ) {
-                            // [T06] 播放列表入口
-                            PlayerActionChip(
-                                text = "播放列表",
-                                icon = Icons.Filled.QueueMusic,
-                                onClick = { onOpenSheet(PlayerSheet.Playlist) },
-                            )
-                            PlayerActionChip(
-                                text = "字幕",
-                                icon = Icons.Filled.Subtitles,
-                                onClick = { onOpenSheet(PlayerSheet.Subtitle) },
-                            )
-                            PlayerActionChip(
-                                text = "音轨",
-                                icon = Icons.Filled.Audiotrack,
-                                onClick = { onOpenSheet(PlayerSheet.Audio) },
-                            )
-                            PlayerActionChip(
-                                text = "旋转",
-                                icon = Icons.Filled.ScreenRotation,
-                                onClick = onRotate,
-                            )
-                            // [T07] 防误触锁屏
-                            PlayerActionChip(
-                                text = "防误触锁屏",
-                                icon = Icons.Filled.Lock,
-                                onClick = onToggleLock,
+                                text = "章节",
+                                icon = Icons.Filled.FormatListNumbered,
+                                onClick = { onOpenSheet(PlayerSheet.Chapters) },
+                                compact = compactControls,
                             )
                         }
+                        // [T06] 播放列表入口
+                        PlayerActionChip(
+                            text = "播放列表",
+                            icon = Icons.Filled.QueueMusic,
+                            onClick = { onOpenSheet(PlayerSheet.Playlist) },
+                            compact = compactControls,
+                        )
+                        PlayerActionChip(
+                            text = "字幕",
+                            icon = Icons.Filled.Subtitles,
+                            onClick = { onOpenSheet(PlayerSheet.Subtitle) },
+                            compact = compactControls,
+                        )
+                        PlayerActionChip(
+                            text = "音轨",
+                            icon = Icons.Filled.Audiotrack,
+                            onClick = { onOpenSheet(PlayerSheet.Audio) },
+                            compact = compactControls,
+                        )
+                        PlayerActionChip(
+                            text = "旋转",
+                            icon = Icons.Filled.ScreenRotation,
+                            onClick = onRotate,
+                            compact = compactControls,
+                        )
+                        // [T07] 防误触锁屏
+                        PlayerActionChip(
+                            text = "防误触锁屏",
+                            icon = Icons.Filled.Lock,
+                            onClick = onToggleLock,
+                            compact = compactControls,
+                        )
                     }
                 }
+
                 Spacer(Modifier.height(6.dp))
                 // [2026-12-28 P1] 进度条缩短并居中，避免横跨整屏
                 SeekBarRow(state = state, onSeek = { onSeek(it) })
@@ -2291,6 +2315,7 @@ private fun PlayerControls(
                     onPrevious = onPrevious,
                     onNext = onNext,
                     onTogglePause = onTogglePause,
+                    compact = layout.isShortHeight,
                 )
             }
         }
@@ -2305,6 +2330,7 @@ private fun PlayerActionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    compact: Boolean = false,
 ) {
     // [2026-12-28] 进度条上方操作区统一偏蓝色调（与顶部青绿插帧栏区分）
     PanelActionChip(
@@ -2312,6 +2338,8 @@ private fun PlayerActionChip(
         onClick = onClick,
         selected = selected,
         modifier = modifier,
+        // [2026-12-29 手机适配] 窄屏/横屏收紧按钮高度至 44dp
+        minHeight = if (compact) 44.dp else 52.dp,
         unselectedContainerColor = Color(0xFFB8D9F2).copy(alpha = 0.10f),
         unselectedBorderColor = Color(0xFFB8D9F2).copy(alpha = 0.30f),
         selectedContainerColor = Color(0xFF1E6FA8),
@@ -2357,7 +2385,14 @@ private fun PrimaryPlaybackRow(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onTogglePause: () -> Unit,
+    compact: Boolean = false,
 ) {
+    // [2026-12-29 手机适配] 手机横屏等低高度场景主控 68→56dp、上/下一集 52→44dp；平板保持原尺寸
+    val mainSize = if (compact) 56.dp else 68.dp
+    val sideSize = if (compact) 44.dp else 52.dp
+    val gap = if (compact) 24.dp else 32.dp
+    val mainIcon = if (compact) 34.dp else 40.dp
+    val sideIcon = if (compact) 26.dp else 30.dp
     Row(
         Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
         horizontalArrangement = Arrangement.Center,
@@ -2365,7 +2400,7 @@ private fun PrimaryPlaybackRow(
     ) {
         Box(
             Modifier
-                .size(52.dp)
+                .size(sideSize)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.38f))
                 .clickable(enabled = hasPrevious, onClick = onPrevious),
@@ -2375,13 +2410,13 @@ private fun PrimaryPlaybackRow(
                 Icons.Filled.SkipPrevious,
                 contentDescription = "上一集",
                 tint = Color.White.copy(alpha = if (hasPrevious) 0.95f else 0.3f),
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(sideIcon),
             )
         }
-        Spacer(Modifier.size(32.dp))
+        Spacer(Modifier.size(gap))
         Box(
             Modifier
-                .size(68.dp)
+                .size(mainSize)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.48f))
                 .clickable(onClick = onTogglePause),
@@ -2391,13 +2426,13 @@ private fun PrimaryPlaybackRow(
                 if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                 contentDescription = if (paused) "播放" else "暂停",
                 tint = Color.White,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(mainIcon),
             )
         }
-        Spacer(Modifier.size(32.dp))
+        Spacer(Modifier.size(gap))
         Box(
             Modifier
-                .size(52.dp)
+                .size(sideSize)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.38f))
                 .clickable(enabled = hasNext, onClick = onNext),
@@ -2407,7 +2442,7 @@ private fun PrimaryPlaybackRow(
                 Icons.Filled.SkipNext,
                 contentDescription = "下一集",
                 tint = Color.White.copy(alpha = if (hasNext) 0.95f else 0.3f),
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(sideIcon),
             )
         }
     }
@@ -2518,7 +2553,14 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
     // own Window whose bounds can lag behind a forced orientation change;
     // that made the right-half panel measure against stale portrait size and
     // clipped the text after rotating to landscape.
-    Box(Modifier.fillMaxSize()) {
+    val layout = rememberWindowLayout()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // [2026-12-29 手机适配] 竖屏 92% 宽；横屏 min(72%, 420dp)；平板/宽屏保持 50%
+        val panelWidth = when {
+            layout.isCompactWidth -> maxWidth * 0.92f
+            layout.isShortHeight -> minOf(maxWidth * 0.72f, 420.dp)
+            else -> maxWidth * 0.5f
+        }
         BackHandler { onDismiss() }
         Box(
             Modifier
@@ -2539,7 +2581,7 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .fillMaxWidth(0.5f),
+                .width(panelWidth),
             shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
             color = Color(0xE6121717),
             contentColor = Color.White,

@@ -101,6 +101,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val vm: SettingsViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
+    val windowLayout = rememberWindowLayout()
 
     var page by remember { mutableStateOf(0) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -252,8 +253,19 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("更新检查") }
             item {
                 SettingCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
+                    val onCheckUpdate: () -> Unit = {
+                        if (!checkingUpdate) {
+                            checkingUpdate = true
+                            AppUpdater.checkNow(context, manual = true) { msg ->
+                                checkingUpdate = false
+                                skippedUpdateVersion = AppUpdater.skippedVersion(context)
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    // [2026-12-29 手机适配] 窄屏时按钮排在版本信息下方，宽屏保持横向
+                    if (windowLayout.isCompactWidth) {
+                        Column(Modifier.fillMaxWidth()) {
                             Text(
                                 "当前版本 v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
                                 fontWeight = FontWeight.Medium,
@@ -264,29 +276,25 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Spacer(Modifier.height(8.dp))
+                            UpdateCheckButton(checking = checkingUpdate, onClick = onCheckUpdate)
                         }
-                        Spacer(Modifier.size(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                if (!checkingUpdate) {
-                                    checkingUpdate = true
-                                    AppUpdater.checkNow(context, manual = true) { msg ->
-                                        checkingUpdate = false
-                                        skippedUpdateVersion = AppUpdater.skippedVersion(context)
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            enabled = !checkingUpdate,
-                        ) {
-                            if (checkingUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "当前版本 v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
+                                    fontWeight = FontWeight.Medium,
                                 )
-                                Spacer(Modifier.size(6.dp))
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    "通过 GitHub Releases 检查更新，应用内下载并调起系统安装器",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            Text(if (checkingUpdate) "检查中…" else "检查更新")
+                            Spacer(Modifier.size(8.dp))
+                            UpdateCheckButton(checking = checkingUpdate, onClick = onCheckUpdate)
                         }
                     }
                     skippedUpdateVersion?.let { ver ->
@@ -633,7 +641,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // [2026-12-29 手机适配] FlowRow 自动换行，避免 4 个日志按钮在窄屏挤出屏幕
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 diagFiles = DiagLog.files()
@@ -1107,6 +1119,21 @@ private fun SettingCard(content: @Composable androidx.compose.foundation.layout.
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
     ) {
         Column(Modifier.padding(16.dp), content = content)
+    }
+}
+
+/** [2026-12-29 手机适配] 设置页更新检查按钮，窄屏纵向 / 宽屏横向共用。 */
+@Composable
+private fun UpdateCheckButton(checking: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = !checking) {
+        if (checking) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+            )
+            Spacer(Modifier.size(6.dp))
+        }
+        Text(if (checking) "检查中…" else "检查更新")
     }
 }
 

@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,10 +72,11 @@ import com.bbfg.player.ui.theme.BrandColors
 import com.bbfg.player.util.formatSize
 import com.bbfg.player.util.formatTime
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
     val context = LocalContext.current
+    val windowLayout = rememberWindowLayout()
     val store = remember { (context.applicationContext as LsfgApp).settings }
     var playlists by remember { mutableStateOf(store.playlists()) }
     var selectedId by remember { mutableStateOf(playlists.firstOrNull()?.id ?: SettingsStore.DEFAULT_PLAYLIST_ID) }
@@ -131,12 +134,27 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                 if (multiSelectMode) {
                     val allUrls = selected?.items?.map { it.url }?.toSet().orEmpty()
                     val allSelected = allUrls.isNotEmpty() && selectedUrls.size == allUrls.size
+                    // [2026-12-29 手机适配] 窄屏收紧多选操作按钮内边距并精简文案
                     TextButton(
                         enabled = allUrls.isNotEmpty(),
                         onClick = { selectedUrls = if (allSelected) emptySet() else allUrls },
-                    ) { Text(if (allSelected) "取消全选" else "全选") }
+                        contentPadding = PaddingValues(
+                            horizontal = if (windowLayout.isCompactWidth) 6.dp else 12.dp,
+                        ),
+                    ) {
+                        Text(
+                            if (allSelected) {
+                                if (windowLayout.isCompactWidth) "取消" else "取消全选"
+                            } else {
+                                "全选"
+                            },
+                        )
+                    }
                     TextButton(
                         enabled = selectedUrls.isNotEmpty() && selected != null,
+                        contentPadding = PaddingValues(
+                            horizontal = if (windowLayout.isCompactWidth) 6.dp else 12.dp,
+                        ),
                         onClick = {
                             val target = selected ?: return@TextButton
                             val count = selectedUrls.size
@@ -146,7 +164,12 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                             reload(target.id)
                             Toast.makeText(context, "已从「${target.name}」移出 $count 项", Toast.LENGTH_SHORT).show()
                         },
-                    ) { Text("批量移出", color = MaterialTheme.colorScheme.error) }
+                    ) {
+                        Text(
+                            if (windowLayout.isCompactWidth) "移出" else "批量移出",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     IconButton(onClick = {
                         multiSelectMode = false
                         selectedUrls = emptySet()
@@ -243,13 +266,13 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
             )
         }
 
-        // 列表工具栏：柔和胶囊操作
-        Row(
+        // 列表工具栏：柔和胶囊操作；[2026-12-29 手机适配] 改用 FlowRow，窄屏自动换行不溢出
+        FlowRow(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (windowLayout.isCompactWidth) 6.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             BrandActionPill(
                 text = "顺序播放",

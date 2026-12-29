@@ -142,6 +142,7 @@ fun LibraryScreen(
     val vm: LibraryViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val windowLayout = rememberWindowLayout()
     var showUrlDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var pendingExcludeFolder by remember { mutableStateOf<MediaEntry?>(null) }
@@ -425,13 +426,20 @@ fun LibraryScreen(
 
         if (state.gridMode) {
             val gridState = rememberLazyGridState()
+            // [2026-12-29 手机适配] 手机竖屏固定 2 列（小屏也稳定 2 列），间距收紧；平板/横屏保持自适应多列
+            val gridEdge = if (windowLayout.isCompactWidth) 8.dp else 12.dp
+            val gridGap = if (windowLayout.isCompactWidth) 8.dp else 10.dp
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 150.dp),
+                columns = if (windowLayout.isCompactWidth) {
+                    GridCells.Fixed(2)
+                } else {
+                    GridCells.Adaptive(minSize = 150.dp)
+                },
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 28.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(start = gridEdge, end = gridEdge, top = 4.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(gridGap),
+                verticalArrangement = Arrangement.spacedBy(gridGap),
             ) {
                 item(key = "library-header", span = { GridItemSpan(maxLineSpan) }) { header() }
                 if (state.entries.isEmpty() || (state.loading && state.entries.isEmpty())) {
@@ -445,6 +453,7 @@ fun LibraryScreen(
                             history = history,
                             multiSelectMode = multiSelectMode,
                             selected = entry.url in selectedUrls,
+                            compact = windowLayout.isCompactWidth,
                             onClick = { onEntryClick(entry) },
                             onLongClick = longPressFor(entry),
                         )
@@ -1273,10 +1282,12 @@ private fun MediaGridCard(
     history: List<HistoryEntry> = emptyList(),
     multiSelectMode: Boolean = false,
     selected: Boolean = false,
+    compact: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val cardPadding = if (compact) 6.dp else 8.dp
     val progress = entryProgress(entry, history)
     val finished = entryFinished(entry, history)
     val cardShape = RoundedCornerShape(18.dp)
@@ -1305,7 +1316,7 @@ private fun MediaGridCard(
         if (entry.isDirectory) {
             // [2026-12-28] 文件夹改为与视频卡片一致的 1:1 预览区 + 两行标题 + 元信息，
             // 所有卡片高度统一；渐变底色让媒体库更清新有活力。
-            Column(Modifier.padding(8.dp)) {
+            Column(Modifier.padding(cardPadding)) {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -1358,7 +1369,7 @@ private fun MediaGridCard(
                 )
             }
         } else {
-            Column(Modifier.padding(8.dp)) {
+            Column(Modifier.padding(cardPadding)) {
                 // [PATCH-09] 视频缩略图保持 1:1 毛玻璃完整预览；[T04] 底部进度条 + 右上角「已看完」角标
                 Box(
                     Modifier
