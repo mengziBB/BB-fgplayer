@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LSFGPlayer"
+rootProject.name = "BB-fgplayer"
 include(":app")
