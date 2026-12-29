@@ -243,4 +243,4 @@
   - 备注：版本提交 `67062ba`；分支 `fix/imagereader-rgbx-compat-20261224` 推送，附注标签 `v1.2.6` 指向包含文档整理的最终提交；Release `BB-fgplayer v1.2.6「深空液态玻璃」全站 UI 升级`：https://github.com/mengziBB/BB-fgplayer/releases/tag/v1.2.6
   - 备注：附件 `BB-fgplayer_1.2.6_vc17_debug_arm64-v8a.apk`，76,364,370 字节，SHA-256 `5CD82682E0C891861CED6AE4EF81D3FF684F59215948974F0AD97F32CEDED6BD`；桌面副本 `C:\Users\26951\Desktop\BB-fgplayer_1.2.6_vc17_debug_arm64-v8a.apk`；工作区 APK 已清理。
 - [x] 发布后校验
-  - 备注：待推送后校验 `gh api releases/latest`、`releases.atom`、`expanded_assets/v1.2.6` 与附件 digest；v1.2.5 客户端应用内更新应可发现 `1.2.6 > 1.2.5` 并提示升级。
+  - 备注：`gh api releases/latest` 确认最新 Release 为 `v1.2.6`（Latest，非 draft / prerelease），附件 `BB-fgplayer_1.2.6_vc17_debug_arm64-v8a.apk` 大小 76,364,370 字节、GitHub digest `sha256:5cd82682e0c891861ced6ae4ef81d3ff684f59215948974f0ad97f32ceded6bd` 与本地一致；网页回退实测 `expanded_assets/v1.2.6` 返回 APK 链接与相同 sha256 摘要，`releases.atom` 已包含 v1.2.6 条目；v1.2.5 客户端应用内更新可发现 `1.2.6 > 1.2.5` 并提示升级；工作区 APK 已清理。
