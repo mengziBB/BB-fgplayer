@@ -62,7 +62,7 @@
   - `stop()` / `reloadCore()`：同步重置 `awaitingLsfgReady=false`；单曲循环与同 URL 重播仍只 `seekTo(0)+setPause(false)`，不经过 `load()`，不会重新拉黑幕。
 - `PlayerScreen.kt`：无需改动，`!state.firstFrameReady` 纯黑幕布现已覆盖整个 FXFG 切换期（SurfaceView 之上、手势与控制条之下，不拦截触摸）。
 - 未修改 `README.md`；未改动现有 SurfaceView、`aspectControlledFrame`、`hotRebindOutputSurface`、包名 `com.bbfg.player`、`libfxfg-android.so`、`libc++_shared.so` 与 `egl-output-format=rgba8` 回退逻辑。
-- 验证：执行 `scripts\build-apk.ps1 -Task compileDebugKotlin` → `BUILD SUCCESSFUL in 29s`，0 编译错误；本次未生成 APK，工作区 APK 数量 0。
+- 验证：先执行 `scripts\build-apk.ps1 -Task compileDebugKotlin` → `BUILD SUCCESSFUL in 29s`，0 编译错误；后按用户要求执行 `scripts\build-apk.ps1 -Task assembleDebug` 生成 APK 并复制到桌面 `BB-fgplayer_1.2.4_vc15_debug_arm64-v8a_起播闪烁第三次修复.apk`（76,327,862 B，SHA-256 `9468EE071F7CACE2883CDF896B4A81BEEC0C14FAEE168C8B65D343F74FB5BDF5`，versionName 1.2.4 / versionCode 15 / arm64-v8a / Android Debug 证书一致）；仓库工作区 APK 数量 0。
 
 ---
 
