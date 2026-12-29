@@ -60,6 +60,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -82,11 +84,14 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -118,6 +123,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -1046,7 +1053,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 .pointerInput(screenLocked) {
                     // [T07] 锁屏时屏蔽手势
                     if (screenLocked) return@pointerInput
-                    // Long-press 2x: require the finger to stay almost still
+                    // Long-press 3x: require the finger to stay almost still
                     // (8dp) for 700ms so slow swipes are not mistaken for it.
                     val holdDelay = 700L
                     val cancelSlop = 8.dp.toPx()
@@ -1068,7 +1075,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 armed = false
                                 longPressPrevSpeed = MpvController.state.value.speed
                                 longPressActive = true
-                                MpvController.setSpeed(2.0)
+                                // [2026-12-29] 长按屏幕手势：3 倍加速（松手恢复原速度）
+                                MpvController.setSpeed(3.0)
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 continue
                             }
@@ -2205,7 +2213,7 @@ private fun PlayerControls(
             Spacer(Modifier.weight(1f))
 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                // [2026-12-29 手机适配] 平板与手机统一为单行横向滚动操作栏，11 个快捷按钮全部保留
+                // [2026-12-29 手机适配] 平板与手机统一为单行横向滚动操作栏；防误触锁屏独立在屏幕右侧中部，其余 10 个按钮保留
                 val actionPanelShape = RoundedCornerShape(20.dp)
                 val actionGap = if (compactControls) 8.dp else 12.dp
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -2238,26 +2246,19 @@ private fun PlayerControls(
                             onClick = onOpenPlaybackMode,
                             compact = compactControls,
                         )
+                        // [2026-12-29] 旋转固定为第三位
+                        PlayerActionChip(
+                            text = "旋转",
+                            icon = Icons.Filled.ScreenRotation,
+                            onClick = onRotate,
+                            compact = compactControls,
+                        )
                         // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
                         PlayerActionChip(
                             text = "跳片头尾",
                             icon = Icons.Filled.SkipNext,
                             onClick = onOpenSkipMarkers,
                             selected = skipMarkersActive,
-                            compact = compactControls,
-                        )
-                        // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
-                        PlayerActionChip(
-                            text = "截图",
-                            icon = Icons.Filled.PhotoCamera,
-                            onClick = onScreenshot,
-                            compact = compactControls,
-                        )
-                        // [T07] 画中画入口
-                        PlayerActionChip(
-                            text = "画中画",
-                            icon = Icons.Filled.PictureInPictureAlt,
-                            onClick = onEnterPip,
                             compact = compactControls,
                         )
                         // [T09] 章节入口：仅在当前视频有章节时显示
@@ -2288,17 +2289,18 @@ private fun PlayerControls(
                             onClick = { onOpenSheet(PlayerSheet.Audio) },
                             compact = compactControls,
                         )
+                        // [2026-12-29] 画中画倒数第二、截图最后
                         PlayerActionChip(
-                            text = "旋转",
-                            icon = Icons.Filled.ScreenRotation,
-                            onClick = onRotate,
+                            text = "画中画",
+                            icon = Icons.Filled.PictureInPictureAlt,
+                            onClick = onEnterPip,
                             compact = compactControls,
                         )
-                        // [T07] 防误触锁屏
+                        // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
                         PlayerActionChip(
-                            text = "防误触锁屏",
-                            icon = Icons.Filled.Lock,
-                            onClick = onToggleLock,
+                            text = "截图",
+                            icon = Icons.Filled.PhotoCamera,
+                            onClick = onScreenshot,
                             compact = compactControls,
                         )
                     }
@@ -2316,6 +2318,36 @@ private fun PlayerControls(
                     onNext = onNext,
                     onTogglePause = onTogglePause,
                     compact = layout.isShortHeight,
+                )
+            }
+        }
+
+        // [2026-12-29] 防误触锁屏独立到屏幕右侧正中间：半透明低对比、比原快捷 Chip 略大
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = if (compactControls) 10.dp else 16.dp)
+                .size(if (compactControls) 56.dp else 60.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.Black.copy(alpha = 0.28f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                .clickable(onClick = onToggleLock),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.Filled.Lock,
+                    contentDescription = "防误触锁屏",
+                    tint = Color.White.copy(alpha = 0.78f),
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.size(2.dp))
+                Text(
+                    "防误触锁屏",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    maxLines = 1,
                 )
             }
         }
@@ -2597,11 +2629,21 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
     }
 }
 
+private fun formatSpeedNumber(value: Double): String =
+    String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpeedSheet(current: Double, onPick: (Double) -> Unit) {
     val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+    val minSpeed = MpvController.MIN_PLAYBACK_SPEED
+    val maxSpeed = MpvController.MAX_PLAYBACK_SPEED
+    var customText by remember(current) { mutableStateOf(formatSpeedNumber(current)) }
+    val parsed = customText.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    val clamped = parsed?.coerceIn(minSpeed, maxSpeed)
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+    ) {
         Text("播放速度", style = MaterialTheme.typography.titleMedium, color = Color.White)
         Spacer(Modifier.height(8.dp))
         FlowRow(
@@ -2615,6 +2657,81 @@ private fun SpeedSheet(current: Double, onPick: (Double) -> Unit) {
                     text = "${"%.2g".format(s)}×",
                 )
             }
+        }
+        // [2026-12-29] 自定义速度：输入倍率并显示可调上下限，超范围自动取边界
+        Spacer(Modifier.height(16.dp))
+        Text("自定义速度", style = MaterialTheme.typography.titleSmall, color = Color.White)
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = customText,
+                onValueChange = { raw ->
+                    var seenDot = false
+                    customText = raw.filter { ch ->
+                        when {
+                            ch.isDigit() -> true
+                            ch == '.' && !seenDot -> {
+                                seenDot = true
+                                true
+                            }
+                            else -> false
+                        }
+                    }.take(6)
+                },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("倍率") },
+                suffix = { Text("×") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { clamped?.let(onPick) },
+                ),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = Color.White,
+                    fontFamily = FontFamily.Monospace,
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.06f),
+                    focusedBorderColor = Color(0xFF66FFF2),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.30f),
+                    focusedLabelColor = Color(0xFF66FFF2),
+                    unfocusedLabelColor = Color.White.copy(alpha = 0.72f),
+                    cursorColor = Color.White,
+                    focusedSuffixColor = Color.White,
+                    unfocusedSuffixColor = Color.White.copy(alpha = 0.8f),
+                ),
+            )
+            Button(
+                onClick = { clamped?.let(onPick) },
+                enabled = clamped != null,
+            ) {
+                Text("应用")
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "可调范围：${formatSpeedNumber(minSpeed)}× ~ ${formatSpeedNumber(maxSpeed)}×" +
+                "（超出范围会自动限制到上下限）",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.72f),
+        )
+        if (parsed != null && clamped != null && kotlin.math.abs(parsed - clamped) > 0.0001) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "输入 ${formatSpeedNumber(parsed)}× 超出范围，应用时将使用 ${formatSpeedNumber(clamped)}×",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFFD180),
+            )
         }
     }
 }

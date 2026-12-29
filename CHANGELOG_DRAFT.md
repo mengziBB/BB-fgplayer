@@ -50,3 +50,13 @@
 - `SettingsScreen.kt`：「更新检查」卡片窄屏时「检查更新」按钮排在版本说明下方（纵向 Column），宽屏保持横向 Row；诊断日志 4 个按钮改 `FlowRow` 自动换行；其余顺序与逻辑不变。
 - `AppRoot.kt` 底部 4 Tab 导航未改动；未改动任何播放/FXFG/锁屏/电量逻辑；未隐藏任何顶部或底部常用按钮。
 - 验证结果：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,285,486 字节（约 72.75 MB），SHA-256 `0163FA14ACA2C57A959AF5312203FA149AC349F110F5EDD1AAB66A02ACC1DA76`；已复制桌面 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a_20261229_phone.apk`，并按约定清理工作区 APK。
+
+## 第 4 次修改：锁屏按钮独立到右侧中部、底部按钮重排、长按 3× 加速与自定义速度（2026-12-29）
+
+- `PlayerScreen.kt`：
+  - 防误触锁屏从底部快捷栏移出，独立为屏幕右侧正中间的半透明低对比按钮（56dp 紧凑 / 60dp 平板，圆角 18dp、深色 28% 底 + 白色 16% 细描边、锁图标 20dp + 9sp「防误触锁屏」低透明度文字），随控制栏显示/隐藏。
+  - 底部单行横向滚动快捷栏按钮顺序调整为：倍速 → 播放模式 → **旋转（第 3 位）** → 跳片头尾 → 章节（有章节时）→ 播放列表 → 字幕 → 音轨 → **画中画（倒数第二）** → **截图（最后）**；防误触锁屏不再占用底部位置。
+  - 长按屏幕手势加速由 2× 调整为 **3×**（保持 700ms 静止触发，松手后恢复长按前速度）。
+  - 播放速度面板 `SpeedSheet` 下方新增「自定义速度」：数字小数输入框（`KeyboardType.Decimal`、单小数点、最长 6 位）+「应用」按钮 + 键盘完成提交；下方明确标注 **可调范围 0.25× ~ 4×**，输入超出范围时提示将自动取边界并限制到上下限（实时黄色提示）；预设档位与面板整体改为可纵向滚动，适配手机横屏低高度。
+- `MpvController.kt`：新增 `MIN_PLAYBACK_SPEED = 0.25`、`MAX_PLAYBACK_SPEED = 4.0`，`setSpeed()` 统一 `coerceIn` 钳制到该范围。
+- 验证结果：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,301,626 字节（约 72.77 MB），SHA-256 `2087D7AEC4F0901A46CFC2934E6F40D2A2110F6DB9E10ED4D4E41C8A6A878762`；已覆盖复制到桌面 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a_20261229_phone.apk`，并按约定清理工作区 APK。

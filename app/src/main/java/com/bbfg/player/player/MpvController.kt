@@ -1410,8 +1410,13 @@ object MpvController {
         if (fgEnabled && !_state.value.paused) scheduleRestoreSmoothing(450)
     }
 
+    // [2026-12-29] 自定义播放速度范围：0.25× ~ 4×
+    const val MIN_PLAYBACK_SPEED = 0.25
+    const val MAX_PLAYBACK_SPEED = 4.0
+
     fun setSpeed(speed: Double) {
-        runCatching { mpvCore.setPropertyDouble("speed", speed) }
+        val clamped = speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
+        runCatching { mpvCore.setPropertyDouble("speed", clamped) }
     }
 
     fun setVolume(volume: Double) {
