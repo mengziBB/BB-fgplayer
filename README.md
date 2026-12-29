@@ -2,8 +2,20 @@
 
 > BB-fgplayer（原 MPV-FXFG Standalone / BBplayer）——基于 Android MPV + Frayxel（FXFG）Vulkan Compute 实时插帧的独立归档与可复现构建仓库（非 Fork），锁定上游工程，防止后续仓库变动或消失影响构建与溯源。
 
-## BB-fgplayer v1.2.3 更新摘要（2026-12-29，versionCode 14）
+## BB-fgplayer v1.2.4 紧急加修（2026-12-29，versionCode 15）
 
+> **紧急加修说明**：针对 v1.2.3 用户反馈的两个高优先级观感问题（重力感应旋转后黑屏闪一下、起播/单曲循环画面先拉伸收缩/压扁变长再恢复）进行最小手术级修复，并同步统一播放器按钮配色。
+
+- **🚑 紧急修复：重力感应旋转后黑屏闪烁**
+  - 根因：旋转完成后 `updateSurfaceSize()` 延迟 350ms 触发 `scheduleLsfgRestart()`，将 FXFG 整条流 `destroy → attachDirect（切换 mpv VO）→ 异步 init → commit 再切 VO`，导致旋转动画结束、画面已铺满后才黑屏闪一下。
+  - 修复：`lsfgActive` 且捕获尺寸未变（旋转绝大多数情况）时改为 **热更新输出 Swapchain**——只调用 `LsfgFramegen.setOutputSurface(displaySurface, newW, newH)` + `setVsyncPeriodNs` + `applySurfaceFrameRate` 并刷新 `lsfgAttemptKey`，**不再销毁 FXFG 流、不重建 ImageReader、不切回 attachDirect、不触发 mpv VO 重建**。旋转导致 Surface 对象替换时同样优先实时重绑；仅捕获尺寸真变化、Surface 无效或热重绑失败时才走 150ms 延迟重启。`lsfgStarting` 期间仅更新显示尺寸并跳过重复重启。新增 `[surface] hotRebind=true/false sameSurface=... display=WxH capture=WxH` 诊断日志。
+- **🚑 紧急修复：起播 / 单曲循环画面形变闪烁**
+  - 根因：`load()` 每次清零 `videoWidth/videoHeight/videoRotation`，`aspectControlledFrame` 退回 `screenAspect` 全屏比例；随后 `video-params/w`、`h`、`rotate` 分三次到达，SurfaceView 多次跳变，且每次尺寸变化都触发 FXFG 重启/接管；单曲循环反复 `loadfile` 导致循环开头重复出现。
+  - 修复：
+    - **单曲循环不再重载文件**：EOF 自动连播在 `SINGLE_LOOP` 模式改为直接 `seekTo(0.0) + setPause(false)`；`playEpisode()` 目标 URL 仍是当前 URL 时同样直接 seek 续播，不再 `loadfile`、不清几何、不重启 FXFG。
+    - **保留有效几何 + 原子提交**：`load()` 不再清零宽高/旋转；新增 `pendingVideoW/H/Rotation` 与 60ms 防抖，仅在 `w > 0 && h > 0` 时一次性原子提交并只调用一次 `applyFrameGenOutput`；`FILE_LOADED/VIDEO_RECONFIG` 时同步读取一次；无任何有效几何时 `aspectControlledFrame` 使用中性 16:9 占位而非屏幕比例；参数不完整阶段不再反复 `stopLsfgInternal() + attachDirect()`；`stop()/reloadCore()` 清理 pending 几何回调。新增 `[video-geom] commit old -> new` 诊断日志。
+- **播放器按钮配色统一**：采用防误触锁屏按钮的蓝色（渐变 `#1E6FA8 → #123F68`、描边 `#8FD6FF`），统一顶部插帧 Chip、底部快捷栏、侧边面板 Chip、防误触锁屏、返回、更多、中央播放/上一集/下一集全部按钮；侧边面板 Material 按钮/开关 primary 同步改为 `#8FD6FF`。
+- **v1.2.3 起已包含（累计特性）**：
 - **设置页重排与分组整合**：主列表调整为「更新检查 / 本地媒体 / 已排除的目录 / 播放 / 实时信息胶囊 / 主题 / 插帧选项 / 高级设置 / 内容备份与恢复 / 诊断与崩溃日志 / WebDAV 连接 / 关于」12 个区块；「动态色彩」开关并入「主题」卡片（紧贴主题选项下方，保留恢复外观默认）；「帧生成后端」介绍移入「关于」；「已排除的文件夹目录」独立成项；更新卡片与诊断日志按钮在手机窄屏自动纵向排列/换行。
 - **默认插帧配置**：默认组合调整为 **固定 2× + 标准着色器 + 全分辨率光流 + 宽域运动**（`FrameGenConfig.wideMotion` 默认 `true`、`SettingsStore` 的 `fg_wide_motion` 默认 `true`、`MpvController` 运行时默认对齐固定 2× 与宽域运动；已保存的旧用户配置保持不变）。
 - **手机端与平板统一自适应布局**：新增轻量 `WindowLayout` 断点（宽 `<600dp` 紧凑、高 `<480dp` 低高度）。顶部插帧栏与底部快捷操作栏统一改为**单行横向滚动**，所有按钮/档位全部保留在主界面、不藏入二级弹窗；紧凑时按钮高度 `52→44dp`、间距与面板内边距收紧，更多按钮缩为「更多」，右上角帧率/电量/时间胶囊水平内边距与间距收紧。侧边面板宽度：手机竖屏 92%、横屏 `min(72%, 420dp)`、平板保持 50%。媒体库手机竖屏固定 2 列并收紧间距，平板/横屏维持 `Adaptive(150dp)`；播放列表工具栏改 `FlowRow`、多选文案窄屏精简；设置页更新卡片窄屏纵向排布、诊断按钮 `FlowRow`。
@@ -18,8 +30,8 @@
 - **播放器 UI 与交互升级**：顶部插帧栏上移并收紧为 `40dp` / `13sp` 紧凑 Chip；进度条上方操作按钮统一胶囊描边、补全「图标 + 文字」、加半透明底色容器并平均分为两行（操作区偏蓝色调、按钮间距加宽）；「播放模式」改为点击弹出说明面板选择；「锁屏」更名为「防误触锁屏」；「截图」与「画中画」移至进度条上方；主控播放/暂停放大至 `68dp` 圆形主按钮、上一集/下一集 `52dp`；进度条缩短居中（最大 `720dp`）；「更多选项面板」按钮放大图标并加外框与文字；UI 自动隐藏改为播放中 `5s` / 暂停时 `10s`；新增高对比度 `PanelFilterChip`，`More` 面板将只读「播放信息」置底。全新清新活力界面：青绿主色 + 纯色背景 + 18dp 大圆角卡片 + 胶囊按钮/分段切换（默认开启动态色彩，Android 12+ 跟随壁纸取色，可在设置关闭改用内置青绿配色）；修复深色模式下设置页等默认文字回退为黑色的问题。
 - **媒体库、播放列表与历史优化**：缩略图模式文件夹与视频卡片统一为 1:1 预览 + 两行标题 + 元信息的等高卡片（文件夹使用彩色渐变图标，去掉多余「文件夹」文字）；源选择、按文件夹/所有视频切换、搜索、路径、继续观看全部并入列表头部随内容整体滚动（横竖屏均不再只剩底部小窗滚动）；列表模式在文件名下方显示目录地址；播放历史页改为圆角卡片并在视频名下方显示目录名与进度条；媒体库新增多选模式（支持多选文件或文件夹批量加入播放列表）；彻底移除长按删除本地文件功能避免误删；播放列表改为圆角列表卡片，保留单项移出并新增多选批量移出。
 - **应用内更新**：启动后后台向 GitHub Releases 公开 API 检查最新版本（24 小时冷却；API 限流 403/429 或失败时自动回退到 `releases/latest` 重定向 + `releases.atom` + `expanded_assets` 网页解析，不消耗 API 配额），发现新版本弹出更新说明与安装包大小，支持「立即更新 / 跳过此版本 / 稍后再说 / 浏览器打开」；OkHttp 流式下载 APK 到 `cacheDir/updates` 并显示进度，优先用 Release 附件的 SHA-256（`digest` 或更新日志）校验完整性，通过 `FileProvider` 调起系统安装器并处理「安装未知应用」授权；设置页新增手动「检查更新」、当前版本号显示与已跳过版本恢复。
-- **兼容性**：包名 `com.bbfg.player` 不变，可覆盖安装 v1.2.2 / v1.2.1 / v1.2.0 / v1.1.0；旧配置升级后跳过片头片尾默认关闭且保留已有 `fg_flow`，`mpv_native_interpolation` 默认关闭；新安装或未保存插帧配置时默认启用固定 2× + 标准 + 全分辨率 + 宽域运动。应用内覆盖安装要求新旧 APK 签名一致，发布时请固定使用同一签名文件（`local.properties` 的 `fxfg.storeFile` 等或 CI Secrets）。
-- **版本**：`versionName = 1.2.3`，`versionCode = 14`，`minSdk = 28`，`targetSdk/compileSdk = 35`，仅 `arm64-v8a`。
+- **兼容性**：包名 `com.bbfg.player` 不变，可覆盖安装 v1.2.3 / v1.2.2 / v1.2.1 / v1.2.0 / v1.1.0；旧配置升级后跳过片头片尾默认关闭且保留已有 `fg_flow`，`mpv_native_interpolation` 默认关闭；新安装或未保存插帧配置时默认启用固定 2× + 标准 + 全分辨率 + 宽域运动。应用内覆盖安装要求新旧 APK 签名一致，发布时请固定使用同一签名文件（`local.properties` 的 `fxfg.storeFile` 等或 CI Secrets）。
+- **版本**：`versionName = 1.2.4`，`versionCode = 15`，`minSdk = 28`，`targetSdk/compileSdk = 35`，仅 `arm64-v8a`。
 
 > 以下开源溯源说明与历史修复/构建记录保留原 MPV-FXFG 名称与内容不变。
 
@@ -63,11 +75,11 @@ BB-fgplayer/
 
 ## 2. APK 下载指引
 
-请前往本仓库的 **Releases** 页面下载最新 tag **`v1.2.3`** 下的附件（`arm64-v8a` Debug 构建，`applicationId = com.bbfg.player`）：
+请前往本仓库的 **Releases** 页面下载最新 tag **`v1.2.4`** 下的附件（`arm64-v8a` Debug 构建，`applicationId = com.bbfg.player`）：
 
 | 附件 | 用途 | 签名 |
 | --- | --- | --- |
-| `BB-fgplayer_1.2.3_vc14_debug_arm64-v8a.apk` | BB-fgplayer v1.2.3 最新测试包 | Android Debug 默认测试证书（v2） |
+| `BB-fgplayer_1.2.4_vc15_debug_arm64-v8a.apk` | BB-fgplayer v1.2.4 紧急加修测试包 | Android Debug 默认测试证书（v2） |
 
 以下为更早的历史 Release（`v1.0.3-fxfg`，旧包名 `com.fxfg.mpvplayer`）附件，保留用于溯源：
 
