@@ -175,3 +175,169 @@ pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleRelease
 - 原工程 README 全文：[`docs/UPSTREAM_MPV_FXFG_README.md`](docs/UPSTREAM_MPV_FXFG_README.md)
 - 构建与校验记录：[`docs/build-notes/`](docs/build-notes/)（含 `verify-apk.txt`、两份 Gradle 构建日志）
 - 感谢 [`xlocalmanx/MPV-FXFG`](https://github.com/xlocalmanx/MPV-FXFG)、[`shiquc/Frayxel-Frame-Generation`](https://github.com/shiquc/Frayxel-Frame-Generation)、[`bloc97/Anime4K`](https://github.com/bloc97/Anime4K)、[`jarnedemeulemeester/libmpv-android`](https://github.com/jarnedemeulemeester/libmpv-android) 等开源项目。
+
+## 6. 播放画面形变与旋转黑屏问题分析（2026-12-29，未实施修改）
+
+
+> 仅做原因分析与方案设计，**未修改任何代码**；桌面同步文档：`BB-fgplayer_画面形变与旋转黑屏问题分析.md`。
+
+### 问题 1：刚开始播放 / 单集循环重播时，画面先拉伸收缩、压扁变长、闪烁后才恢复正常
+
+#### 直接原因判断
+
+这是多条链路叠加导致的，核心是**播放开始阶段的视频尺寸状态被清空，随后分多次恢复，并反复触发 SurfaceView 重排和 FXFG 重启**。
+
+##### 链路 A：`load()` 把视频尺寸清零，容器先退回屏幕比例
+
+`MpvController.load()` 每次加载都会执行 `videoWidth = 0`、`videoHeight = 0`、`videoRotation = 0`。
+
+而 `PlayerScreen` 的 `aspectControlledFrame()` 在没有视频尺寸时使用 `targetAspect = fixedAspect ?: videoAspect ?: screenAspect`，也就是**视频尺寸未知时 SurfaceView 直接使用屏幕比例（全屏）**。
+
+过程变成：
+
+1. 上一秒 SurfaceView 还是视频真实比例（如 2.35:1 上下黑边）；
+2. `load()` 把尺寸清零；
+3. SurfaceView 立刻变回屏幕比例（手机约 20:9，平板约 16:10），画面被拉伸；
+4. 缩放比例与屏幕比例不同的设备会出现压扁、变长再恢复。
+
+**单集循环每次都会调用 `playEpisode()` → `MpvController.load()`，所以每次循环开头都会重复一次。**
+
+##### 链路 B：视频宽、高、旋转信息分三次到达
+
+`MpvController.onProp()` 分别监听 `video-params/w`、`video-params/h`、`video-params/rotate`，每个属性独立更新 `_state` 并触发重组：
+
+- 只有 w 到达时宽高不完整，几何仍使用屏幕比例；
+- h 到达后 SurfaceView 切到第一次算出的真实比例；
+- rotate 再到达（90/270）宽高交换，SurfaceView 再切一次。
+
+因此可能连续跳 2~3 个不同尺寸，视觉上是「拉伸 → 收缩 → 压扁/变长 → 恢复」。
+
+如果用户选择过「跟随视频」屏幕方向模式，尺寸清零还会让 `landscapeVideo` 短暂变为 false，导致 `targetOrientation` 先请求竖屏再请求横屏，叠加旋转与形变；默认「跟随系统」下影响较小，但仍是潜在因素。
+
+##### 链路 C：尺寸变化反复触发 FXFG 重启
+
+`MpvController.updateSurfaceSize()` 中，只要 `lsfgActive || lsfgStarting` 且尺寸变化就 `scheduleLsfgRestart()`（350ms 后重启）。启动阶段 SurfaceView 连续经历屏幕比例、中间比例、真实比例、rotate 交换比例，每次尺寸变化都会取消上一次并重新计时。
+
+同时 `onProp` 又调用 `applyFrameGenOutput()`：
+
+- `videoWidth/Height` 不完整时走 `videoWidth <= 0 || videoHeight <= 0` 分支：`stopLsfgInternal()` → `attachDirect()`（mpv 直接输出到可见 SurfaceView）→ `cleanupCapture()`；
+- 宽高完整后走 `startLsfg()` → `stopLsfgInternal()` → `attachDirect()` → 异步创建 ImageReader → 等待 `FILE_LOADED` 后 900ms 才 `commitLsfgOutput()`；
+- `commitLsfgOutput()` 调 `attachMpvTo(reader.surface)`，通过交替 `vo`（`gpu` ↔ `gpu,lavfi`）强制 mpv 重建 VO，再 `LsfgFramegen.setOutputSurface(display, w, h)` 把 FXFG 接回 SurfaceView。
+
+画面在「旧 FXFG 输出 / mpv 直出 / FXFG 重新初始化 / FXFG 接管」之间切换，每次切换都可能出现比例跳变或短暂黑/花。
+
+##### 链路 D：单集循环时旧 FXFG 没有先停，旧画面短暂被拉伸
+
+单集循环触发 `playEpisode()` 后，`load()` 先清空尺寸，但旧 FXFG 流没有同步停止或重建，仍可能把上一轮最后一帧输出到已变成全屏比例的 SurfaceView 上，所以会看到旧画面瞬间被拉宽/压扁，之后才进入新文件加载流程。
+
+#### 问题 1 修改方案
+
+##### 方案 P1-A（推荐，优先做）：视频几何与加载状态解耦
+
+在 `MpvController` 中区分：
+
+- 当前播放状态里的 `videoWidth/videoHeight/videoRotation`（用于 UI/信息显示）；
+- 当前 SurfaceView 使用的 `displayVideoGeometry`（用于布局）。
+
+规则：
+
+1. `load()` 不要立刻把 `videoWidth/videoHeight/videoRotation` 清成 0，至少保留上一次几何到新的完整几何到达；
+2. 同一 URL 的单集循环直接保留上一轮几何，SurfaceView 不需要任何尺寸变化；
+3. 切换视频时可保留上一部几何作为占位，或统一使用中性占位比例（如 16:9），**不要用 `screenAspect` 作为未知尺寸 fallback**；
+4. 等新的 w/h/rotate 三个参数完整到达后一次性切换几何。
+
+##### 方案 P1-B：w/h/rotate 原子化更新
+
+`onProp` 不再每收到一个属性就立即更新 `_state` 并触发 FXFG，而是：
+
+- 缓存 pending 的 `w / h / rotate`；
+- 短防抖（约 50~100ms）后，或在 `VIDEO_RECONFIG` / `FILE_LOADED` 时一次性提交；
+- 一次提交只触发一次 SurfaceView 几何变化和一次 `applyFrameGenOutput` 检查。
+
+也可在 `FILE_LOADED`/`VIDEO_RECONFIG` 时用 `propInt("video-params/w")` 同步读取三个属性，避免异步属性回调的中间状态。
+
+##### 方案 P1-C：合并 FXFG 重启请求，跳过中间态
+
+- 视频几何不完整（w<=0 或 h<=0）时不启动 FXFG，也不要每次属性变化都 `stopLsfgInternal + attachDirect`；
+- 几何变化防抖（约 120~200ms），只接受最后一次目标尺寸，只调度一次重启；
+- `updateSurfaceSize` 比较最终稳定目标几何，忽略启动阶段临时中间尺寸；
+- 单集循环同一 URL 且捕获尺寸/倍率/配置未变时：不销毁 FXFG 原生流、不重建 ImageReader，只让 mpv 重新 `loadfile`，FXFG 在下一帧到来时继续工作。
+
+##### 方案 P1-D：消除启动阶段的 `attachDirect → 异步 init → commit` 闪烁
+
+- 新的 ImageReader / FXFG 流先在后台初始化；
+- 初始化与 `commitLsfgOutput` 完成前保留旧输出或干净等待帧，不先 `attachDirect()` 把 mpv 切回可见 Surface；
+- 新流准备好后一次性完成 mpv 切到新 capture Surface、FXFG `setOutputSurface` 接管显示、释放旧流。
+
+##### 验证建议
+
+加带时间戳日志打点：`load`、几何清零/更新（w,h,rotate）、`aspectControlledFrame` 每次 layout 尺寸、`updateSurfaceSize` 入参与当前 displayWidth/Height、`scheduleLsfgRestart`/实际 restart、`applyFrameGenOutput` 命中的分支、`startLsfg`/`commitLsfgOutput`/`lsfgActive`。用 2.35:1 横屏、竖屏、rotate=90 视频在单集循环下观察，确认几何只变一次、FXFG 只启动一次。
+
+---
+
+### 问题 2：重力感应旋转时，画面已经旋转铺满后，再黑屏闪一下
+
+#### 直接原因判断
+
+核心是：**旋转完成后系统状态已稳定、本不需要重建 FXFG，但当前代码把「显示 Surface 尺寸变化」当成「FXFG 需要整体销毁重建」，并在 350ms 后执行。**
+
+##### 链路 A：旋转结束后才触发 `scheduleLsfgRestart`
+
+默认跟随系统方向（`ORIENTATION_SYSTEM`），旋转时 Activity 配置变化通过 `configChanges` 自行处理，Compose 重新布局：
+
+1. `aspectControlledFrame` 按新的屏幕宽高重算 SurfaceView 尺寸；
+2. `onSizeChanged` 调 `MpvController.updateSurfaceSize(newW, newH)`；
+3. 此时 `lsfgActive || lsfgStarting` 为真且尺寸变化，于是更新 `displayWidth/Height` 并 `scheduleLsfgRestart()`（350ms 后 `applyFrameGenOutput(force = true)`）。
+
+所以用户看到：旋转动画正常播放 → 旋转完成画面已按新尺寸铺满 → 350ms 后重建 FXFG → 黑屏闪一下。这个延迟正好解释「旋转过来之后才黑、闪一下」。
+
+##### 链路 B：重建 FXFG 时完整走「销毁 → mpv 直出 → 重新初始化 → 再接管」
+
+350ms 后 `startLsfg()`：
+
+1. `stopLsfgInternal()`：递增 `lsfgToken`、`LsfgFramegen.destroy()` 停止并 join 原生渲染线程、销毁 Vulkan 流与输出 swapchain、`setOutputSurface(null,0,0)`；此期间无生产者向可见 SurfaceView 提交帧，画面变黑。
+2. `attachDirect()`：mpv 重新绑回可见 SurfaceView；`attachMpvTo()` 交替切换 `vo` 名称 `gpu` ↔ `gpu,lavfi` 强制重建 VO/EGL，重配期间也可能出现黑帧。
+3. `cleanupCapture()` 后线程池中重建 ImageReader、启动 `lsfg-capture` 线程、`LsfgFramegen.init(...)` 初始化 Vulkan 流。
+4. `commitLsfgOutput()`：再次 `attachMpvTo(reader.surface)` 让 mpv 再切换一次 VO，`LsfgFramegen.setOutputSurface(display, newW, newH)` 创建新 swapchain，等 FXFG 第一帧出来才恢复。
+
+整个过程跨越多个线程与多次 VO 重建，表现为旋转动画结束后的明显黑闪。
+
+##### 链路 C：旋转时若 SurfaceView 的 Surface 对象被重建，会立刻走同一套重建
+
+若 `surfaceCreated/surfaceChanged` 得到新的 `Surface`：`surfaceChanged = displaySurface !== surface` → `lsfgAttemptKey = ""` → `applyFrameGenOutput(force = true)`，立刻进入 `startLsfg()` 销毁重建；同时 `onSizeChanged` 还可能再安排 350ms 重启，造成重复取消/重启或 `commitLsfgOutput` 判定过期后再安排重启。
+
+#### 问题 2 修改方案
+
+##### 关键观察
+
+旋转只改变「显示输出的尺寸/窗口」，未改变视频捕获内容：`videoWidth/Height`、`videoRotation`、`captureSize()`、倍率、着色器、光流参数都不变，变化的只有 `displayWidth/Height` 与可见 SurfaceView 窗口（可能还有新的 `Surface` 对象）。因此原理上**无需销毁 FXFG 原生流和 ImageReader**，只需重新绑定输出窗口尺寸。
+
+##### 方案 P2-A（推荐）：只重建输出 Swapchain，不重启 FXFG
+
+原生层 `fxfg_jni.cpp` 已支持运行中更新输出 Surface：`NativeBridge.setOutputSurface(surface, w, h)` 只更新 `pendingWin/pendingW/pendingH/pendingGen`，渲染线程 `applyPendingSurfaceIfNeeded()` 执行 `destroySwapchain()` + `createSwapchain()`，**不销毁 FxRT stream、不重建捕获线程**。
+
+Java 侧可改为：
+
+- `updateSurfaceSize()` 在 FXFG 运行时更新 `displayWidth/Height`，直接调用 `LsfgFramegen.setOutputSurface(displaySurface, width, height)`，需要时调用 `setVsyncPeriodNs(...)`；更新 `lsfgAttemptKey` 的显示尺寸部分（或把显示尺寸从重建 key 拆出）；**不调用 `stopLsfgInternal()/destroy()/attachDirect()/init()`**。
+- 若旋转导致 Surface 对象替换：把 `displaySurface = newSurface`，调用 `setOutputSurface(newSurface, newW, newH)`；只要捕获尺寸/倍率/配置未变，不销毁 ImageReader 和 FXFG 流；仅在 `displaySurface` 无效或原生返回失败时回退完整重启。
+- 这样旋转后仅重建输出 swapchain，mpv 仍持续写原 capture reader，不会出现「mpv 切回直出又切走」的多段黑屏。
+
+##### 方案 P2-B：移除或缩短 350ms 延迟
+
+若某些场景仍需完整重建，不要固定延迟 350ms 后销毁：优先让重建在旋转动画期间或与动画并行，或先初始化好新流再一次性切换输出；只有新流未准备好时才保留旧输出。
+
+##### 方案 P2-C：合并重复回调，避免二次重启
+
+统一维护待处理输出尺寸，相同尺寸重复回调直接忽略；新 Surface 对象且捕获不变时只做 live rebind，不设 `lsfgAttemptKey = ""` 强制重启；`commitLsfgOutput` 发现过期时不要回退成整条流销毁。
+
+##### 方案 P2-D：若原生 swapchain 重建仍有 1 帧黑屏的兜底
+
+- 原生侧保留旧 swapchain，等新 swapchain 第一帧呈现后再释放；
+- 或显示载体由 `SurfaceView` 换为 `TextureView`（Compose 可保留/合成最后一帧），但会牵涉 FXFG 输出窗口、截图 `PixelCopy`、画中画与功耗，属于大改，不建议首选。
+
+---
+
+### 总结
+
+1. **播放开始 / 单集循环的形变闪烁**：`load()` 清空视频尺寸 → 布局退回屏幕比例 → w/h/rotate 分三次到达 → 每次尺寸变化又调度 FXFG 重启/接管；核心修复是**保留/原子提交视频几何，合并并延后 FXFG 重启；同一 URL 循环不要重建 FXFG**。
+2. **旋转后的黑屏闪烁**：旋转完成后 `updateSurfaceSize()` 延迟 350ms 调度了 FXFG 全量销毁和重建，导致 `destroy → attachDirect（VO 切换）→ 异步 init → commit 再切 VO`；核心修复是**旋转时只对输出 Surface 做 `setOutputSurface` 级别的实时重绑，不销毁 FXFG 流、不重建捕获、不切换 mpv VO**。
