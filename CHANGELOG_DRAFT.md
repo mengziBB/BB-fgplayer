@@ -18,6 +18,19 @@
 - 验证：本次按要求**不生成 APK**，仅运行 `gradlew compileDebugKotlin`（通过脚本 `-Task compileDebugKotlin`）确认 `BUILD SUCCESSFUL in 26s`，工作区 APK 数量 0。
 - 上一轮发布标签已确认：`v1.2.4`（附注标签）→ `4e75485`，分支 `fix/imagereader-rgbx-compat-20261224` 与标签均已推送至 `origin`，工作区干净。
 
+## 第 2 次修改：跳过片头片尾按当前目录 / 当前播放列表独立作用域（2026-12-29）
+
+- **问题**：跳过片头/片尾的开关与时长此前使用全局 `skip_intro_*` / `skip_outro_*` 偏好，切换到另一个文件夹或播放列表（新的自动队列）时仍沿用旧设置。
+- `SettingsStore.kt`：
+  - 新增 `data class SkipScopeConfig(introEnabled=false, introSec=85, outroEnabled=false, outroSec=90)`；
+  - 新增带作用域的持久化 `skipScopeConfig(scopeKey)` / `saveSkipScopeConfig(scopeKey, config)`，以 JSON 映射存于 `skip_scopes_v1`；未配置过的 scopeKey 返回默认值（开关关闭、默认时长 85/90）；
+  - 原全局 `skipIntro*` / `skipOutro*` 方法保留但播放器不再使用（旧全局值不会泄漏到任何新目录/播放列表）。
+- `PlayerScreen.kt`：
+  - 新增 `resolveSkipScopeKey(context, settings, req)`：持久化播放列表 → `playlist:<playlistId>`；整机「所有视频」→ `all_videos:<sourceKey>`；WebDAV → `webdav:<sourceKey>:<父目录URL>`；整机视频目录 → `device_bucket:<MediaStore bucketId>`（取不到退回 `device_dir:<完整目录路径>`）；SAF 本地目录 → `saf:<sourceKey>:<父文档ID>`；普通链接/文件 → 父目录路径；
+  - 进入播放器及切换视频时按当前作用域加载 `SkipScopeConfig`，`skipIntroEnabled/skipOutro*` 初始值改为关闭/85/90，不再读取全局旧值；新增 `[skip] scope=... intro=... outro=...` 诊断日志；
+  - `SkipMarkerSheet` 的开关/滑块/清除全部回调统一调用 `saveCurrentSkipScope()` 仅保存到当前作用域；同一目录或同一播放列表内切集共享；切换目录或播放列表得到新 scope 默认关闭且使用默认时长。
+- 验证：本次仍**不生成 APK**，执行 `scripts\build-apk.ps1 -Task compileDebugKotlin` → `BUILD SUCCESSFUL in 30s`，0 编译错误；工作区 APK 数量 0。
+
 ---
 
 ## 已发布归档：v1.2.4 紧急加修（versionCode 15，2026-12-29）

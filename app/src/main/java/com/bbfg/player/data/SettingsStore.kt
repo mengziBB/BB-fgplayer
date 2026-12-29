@@ -7,6 +7,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+/** [2026-12-29] 跳过片头/片尾配置按「当前目录 / 当前播放列表」作用域独立保存，新作用域默认关闭。 */
+data class SkipScopeConfig(
+    val introEnabled: Boolean = false,
+    val introSec: Int = 85,
+    val outroEnabled: Boolean = false,
+    val outroSec: Int = 90,
+)
+
 class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("lsfg_prefs", Context.MODE_PRIVATE)
@@ -668,6 +676,37 @@ class SettingsStore(context: Context) {
         prefs.edit().putInt(KEY_SKIP_OUTRO_SEC, v.coerceIn(0, 600)).apply()
     }
 
+    // [2026-12-29] 作用域版跳过配置：仅对当前目录 / 当前播放列表生效，其他作用域默认关闭且使用默认时长
+    private fun loadSkipScopes(): JSONObject = runCatching {
+        JSONObject(prefs.getString(KEY_SKIP_SCOPES, "{}") ?: "{}")
+    }.getOrElse { JSONObject() }
+
+    fun skipScopeConfig(scopeKey: String): SkipScopeConfig {
+        if (scopeKey.isBlank()) return SkipScopeConfig()
+        val o = loadSkipScopes().optJSONObject(scopeKey) ?: return SkipScopeConfig()
+        return SkipScopeConfig(
+            introEnabled = o.optBoolean("introEnabled", false),
+            introSec = o.optInt("introSec", 85).coerceIn(0, 600),
+            outroEnabled = o.optBoolean("outroEnabled", false),
+            outroSec = o.optInt("outroSec", 90).coerceIn(0, 600),
+        )
+    }
+
+    fun saveSkipScopeConfig(scopeKey: String, config: SkipScopeConfig) {
+        if (scopeKey.isBlank()) return
+        val root = loadSkipScopes()
+        root.put(
+            scopeKey,
+            JSONObject().apply {
+                put("introEnabled", config.introEnabled)
+                put("introSec", config.introSec.coerceIn(0, 600))
+                put("outroEnabled", config.outroEnabled)
+                put("outroSec", config.outroSec.coerceIn(0, 600))
+            },
+        )
+        prefs.edit().putString(KEY_SKIP_SCOPES, root.toString()).apply()
+    }
+
     // ---------------- Theme ----------------
     fun dynamicColor(): Boolean = prefs.getBoolean(KEY_DYNAMIC, true)
     fun setDynamicColor(v: Boolean) = prefs.edit().putBoolean(KEY_DYNAMIC, v).apply()
@@ -756,6 +795,7 @@ class SettingsStore(context: Context) {
         private const val KEY_SKIP_INTRO_SEC = "skip_intro_sec"
         private const val KEY_SKIP_OUTRO_ENABLED = "skip_outro_enabled"
         private const val KEY_SKIP_OUTRO_SEC = "skip_outro_sec"
+        private const val KEY_SKIP_SCOPES = "skip_scopes_v1"
         const val DEFAULT_PLAYLIST_ID = "default"
         const val DEFAULT_PLAYLIST_NAME = "默认播放列表"
 

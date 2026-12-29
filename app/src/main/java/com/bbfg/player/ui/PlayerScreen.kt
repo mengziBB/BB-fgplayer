@@ -147,6 +147,7 @@ import com.bbfg.player.data.HistoryEntry
 import com.bbfg.player.data.MediaEntry
 import com.bbfg.player.data.PlaybackMode
 import com.bbfg.player.data.SettingsStore
+import com.bbfg.player.data.SkipScopeConfig
 import com.bbfg.player.player.MpvController
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.player.PlayerState
@@ -212,14 +213,29 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var sleepTimerMode by remember { mutableStateOf("off") }
     var sleepRemainingSec by remember { mutableStateOf(0) }
     var sleepTimerJob by remember { mutableStateOf<Job?>(null) }
-    // [2026-12-28] 跳过片头/片尾：默认全部关闭，片头与片尾独立开关与时长
-    var skipIntroEnabled by remember { mutableStateOf(settings.skipIntroEnabled()) }
-    var skipIntroSec by remember { mutableStateOf(settings.skipIntroSec()) }
-    var skipOutroEnabled by remember { mutableStateOf(settings.skipOutroEnabled()) }
-    var skipOutroSec by remember { mutableStateOf(settings.skipOutroSec()) }
+    // [2026-12-29] 跳过片头/片尾改为按「当前目录 / 当前播放列表」作用域独立保存；新作用域默认关闭
+    var skipIntroEnabled by remember { mutableStateOf(false) }
+    var skipIntroSec by remember { mutableStateOf(85) }
+    var skipOutroEnabled by remember { mutableStateOf(false) }
+    var skipOutroSec by remember { mutableStateOf(90) }
+    var skipScopeKey by remember { mutableStateOf("") }
     // 每个视频每轮播放仅自动触发一次（切换视频或重新加载时随 ready 重置）
     var introSkipHandled by remember(activeRequest.url, state.ready) { mutableStateOf(false) }
     var outroSkipHandled by remember(activeRequest.url, state.ready) { mutableStateOf(false) }
+
+    fun saveCurrentSkipScope() {
+        val scope = skipScopeKey
+        if (scope.isBlank()) return
+        settings.saveSkipScopeConfig(
+            scope,
+            SkipScopeConfig(
+                introEnabled = skipIntroEnabled,
+                introSec = skipIntroSec,
+                outroEnabled = skipOutroEnabled,
+                outroSec = skipOutroSec,
+            ),
+        )
+    }
 
     fun resolvedHeaders(): Map<String, String> {
         val req = activeRequest
@@ -687,6 +703,21 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }.getOrDefault(emptyList())
         siblings = list
         siblingIndex = list.indexOfFirst { it.url == req.url }
+    }
+
+    // [2026-12-29] 加载当前「目录 / 播放列表」作用域的跳过片头片尾配置；未配置过的全新作用域默认关闭
+    LaunchedEffect(activeRequest.url, activeRequest.sourceKey, activeRequest.playlistId, activeRequest.fromAllVideos) {
+        val scope = resolveSkipScopeKey(context.applicationContext, settings, activeRequest)
+        skipScopeKey = scope
+        val cfg = settings.skipScopeConfig(scope)
+        skipIntroEnabled = cfg.introEnabled
+        skipIntroSec = cfg.introSec
+        skipOutroEnabled = cfg.outroEnabled
+        skipOutroSec = cfg.outroSec
+        com.bbfg.player.util.DiagLog.log(
+            "skip",
+            "scope=$scope intro=${cfg.introEnabled}/${cfg.introSec}s outro=${cfg.outroEnabled}/${cfg.outroSec}s",
+        )
     }
 
     // Record playback history and keep the resume position up to date.
@@ -1663,27 +1694,24 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     outroSec = skipOutroSec,
                     onIntroEnabledChange = { checked ->
                         skipIntroEnabled = checked
-                        settings.setSkipIntroEnabled(checked)
+                        saveCurrentSkipScope()
                     },
                     onIntroSecChange = { sec ->
-                        val value = sec.coerceIn(0, 600)
-                        skipIntroSec = value
-                        settings.setSkipIntroSec(value)
+                        skipIntroSec = sec.coerceIn(0, 600)
+                        saveCurrentSkipScope()
                     },
                     onOutroEnabledChange = { checked ->
                         skipOutroEnabled = checked
-                        settings.setSkipOutroEnabled(checked)
+                        saveCurrentSkipScope()
                     },
                     onOutroSecChange = { sec ->
-                        val value = sec.coerceIn(0, 600)
-                        skipOutroSec = value
-                        settings.setSkipOutroSec(value)
+                        skipOutroSec = sec.coerceIn(0, 600)
+                        saveCurrentSkipScope()
                     },
                     onDisableAll = {
                         skipIntroEnabled = false
                         skipOutroEnabled = false
-                        settings.setSkipIntroEnabled(false)
-                        settings.setSkipOutroEnabled(false)
+                        saveCurrentSkipScope()
                     },
                     onDismiss = {
                         sheet = PlayerSheet.None
@@ -1864,6 +1892,60 @@ private fun SurfaceView.geometryWidth(holder: SurfaceHolder): Int =
 
 private fun SurfaceView.geometryHeight(holder: SurfaceHolder): Int =
     height.takeIf { it > 0 } ?: holder.surfaceFrame.height()
+
+/**
+ * [2026-12-29] 计算「跳过片头片尾」的作用域键：
+ * - 持久化播放列表：playlist:<playlistId>
+ * - 整机「所有视频」：all_videos:<sourceKey>
+ * - WebDAV 目录：webdav:<sourceKey>:<父目录URL>
+ * - 整机视频目录：device_bucket:<MediaStore bucketId>（取不到时退回完整目录路径）
+ * - SAF 本地目录：saf:<sourceKey>:<父文档ID>；普通文件/网络链接按父目录路径
+ * 同一目录 / 同一播放列表内共享设置，切换目录或播放列表后得到新的键并默认关闭。
+ */
+private suspend fun resolveSkipScopeKey(
+    context: Context,
+    settings: SettingsStore,
+    req: PlayerRequest,
+): String {
+    req.playlistId?.takeIf { it.isNotBlank() }?.let { return "playlist:$it" }
+    val sourceKey = req.sourceKey
+    if (req.fromAllVideos) return "all_videos:${sourceKey.ifBlank { "device" }}"
+    if (sourceKey.startsWith("w:")) {
+        val parent = req.url.substringBeforeLast('/', "")
+        return "webdav:$sourceKey:$parent"
+    }
+    if (sourceKey.startsWith("l:")) {
+        val root = settings.localRoots().firstOrNull { "l:${it.id}" == sourceKey }
+        if (root != null && root.treeUri == LocalRepository.DEVICE_VIDEOS_URI) {
+            val bucket = LocalRepository.findBucketIdForVideo(context, req.url)
+            if (!bucket.isNullOrBlank()) return "device_bucket:$bucket"
+            val folder = LocalRepository.findFolderNameForVideo(context, req.url)
+            if (!folder.isNullOrBlank()) return "device_dir:$folder"
+            return "device_unknown:$sourceKey"
+        }
+        if (req.url.startsWith("content://")) {
+            val docId = runCatching {
+                DocumentsContract.getDocumentId(Uri.parse(req.url))
+            }.getOrNull()
+            val parent = docId?.substringBeforeLast('/')?.takeIf { it.isNotBlank() && it != docId }
+            if (parent != null) return "saf:$sourceKey:$parent"
+            val folder = LocalRepository.findFolderNameForVideo(context, req.url)
+            if (!folder.isNullOrBlank()) return "saf_dir:$sourceKey:$folder"
+            return "local:$sourceKey:${req.url.substringBeforeLast('/')}"
+        }
+        val parent = req.url.substringBeforeLast('/', "")
+        return "local:$sourceKey:${if (parent.isBlank()) req.url else parent}"
+    }
+    if (req.url.startsWith("content://")) {
+        val bucket = LocalRepository.findBucketIdForVideo(context, req.url)
+        if (!bucket.isNullOrBlank()) return "device_bucket:$bucket"
+        val folder = LocalRepository.findFolderNameForVideo(context, req.url)
+        if (!folder.isNullOrBlank()) return "dir:$folder"
+        return "content:${req.url.substringBeforeLast('/')}"
+    }
+    val parent = req.url.substringBeforeLast('/', "")
+    return "dir:${if (parent.isBlank()) req.url else parent}"
+}
 
 private suspend fun loadPlayableSiblings(
     context: Context,
