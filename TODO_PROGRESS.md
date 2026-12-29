@@ -1,6 +1,6 @@
 # BB-fgplayer 功能扩展 TODO 进度
 
-> 工作区：`BB-fgplayer`（BB-fgplayer v1.2.2 / `com.bbfg.player`）
+> 工作区：`BB-fgplayer`（BB-fgplayer v1.2.3 / `com.bbfg.player`）
 > 规则：每完成 1 个小任务立即更新本文件；文本统一 UTF-8（无 BOM）。
 
 - [x] T01 修复播放页侧边面板黑底黑字（PlayerSidePanel + Speed/Subtitle/Audio/More/TrackRow/InfoLine 白字）
@@ -194,3 +194,16 @@
   - 备注：附件 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a.apk`，76,277,102 字节，GitHub digest `sha256:689874f4079f68741ec45dd568c67b9aa569387262f0ca803aa9fe433f765b7c`，与本地 APK 一致；桌面保留 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a.apk`。
 - [x] 发布后校验
   - 备注：`gh api releases/latest` 确认最新 Release 为 `v1.2.2`；网页回退实测 `expanded_assets/v1.2.2` 返回 APK 下载链接与相同 `sha256:689874...` 摘要，`releases.atom` 已包含 v1.2.2 条目，v1.2.1 客户端应用内更新可发现 `1.2.2 > 1.2.1` 并提示升级；工作区 APK 已清理。
+
+## 2026-12-29 发布：v1.2.3（versionCode 14）——重点：手机端界面适配
+
+- [x] 版本号与文档更新
+  - 备注：`app/build.gradle.kts` 升至 `versionName = 1.2.3`、`versionCode = 14`；`README.md` 更新 v1.2.3 摘要并重点说明手机端适配（WindowLayout 断点、顶部插帧栏与底部快捷栏单行横向滚动且全部保留、主控三键居中放大、底部快捷栏与进度条下沉、右侧放大防误触锁屏、侧边面板/媒体库两列/播放列表/设置页防溢出），同步设置页重排、默认插帧组合与自定义速度 0.25×~4×。
+  - 备注：`CHANGELOG_DRAFT.md` 已归档 v1.2.3 的 4 次修改并重置新基线，保留 APK 不落工作区、统一复制桌面验收的约定。
+- [x] 构建与签名校验
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK 76,302,178 字节（约 72.77 MB），SHA-256 `84016483BB384F9BC583985F5130DA028343792D927A5BFF1E2D1354B0C7B160`；`apksigner` 确认与之前版本同一调试证书（SHA-256 `0da9553ea7082954aaa4d4d1c398f1457537fdd6f8920a98d8e555140ab11360`）。
+- [x] GitHub 推送、标签与 Release
+  - 备注：版本提交 `8948c8b`；分支 `fix/imagereader-rgbx-compat-20261224` 已推送；附注标签 `v1.2.3` 指向包含文档整理的最终提交；Release `BB-fgplayer v1.2.3` 已发布：https://github.com/mengziBB/BB-fgplayer/releases/tag/v1.2.3
+  - 备注：附件 `BB-fgplayer_1.2.3_vc14_debug_arm64-v8a.apk`，76,302,178 字节，GitHub digest `sha256:84016483bb384f9bc583985f5130da028343792d927a5bff1e2d1354b0c7b160`，与本地/桌面 APK SHA-256 一致；桌面副本 `BB-fgplayer_1.2.3_vc14_debug_arm64-v8a.apk`。
+- [x] 发布后校验
+  - 备注：`gh api releases/latest` 确认最新 Release 为 `v1.2.3`；网页回退实测 `expanded_assets/v1.2.3` 返回 APK 链接与相同 SHA-256 摘要、`releases.atom` 包含 v1.2.3 条目；v1.2.2 客户端应用内更新可发现 `1.2.3 > 1.2.2` 并提示升级；工作区 APK 已清理。
