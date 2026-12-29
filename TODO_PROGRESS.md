@@ -230,4 +230,4 @@
   - 备注：版本提交 `e24d12a`；分支 `fix/imagereader-rgbx-compat-20261224` 推送，附注标签 `v1.2.5` 指向包含文档整理的最终提交；Release `BB-fgplayer v1.2.5 起播闪烁加修`：https://github.com/mengziBB/BB-fgplayer/releases/tag/v1.2.5
   - 备注：附件 `BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk`，76,327,870 字节，SHA-256 `86B7D00A3C53F00B9BF2A15C85416C33C38535FEA9CAE1CFD29100A0A6DFEE56`；桌面副本 `C:\Users\26951\Desktop\BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk`；工作区 APK 已清理。
 - [x] 发布后校验
-  - 备注：待推送后校验 `gh api releases/latest`、`releases.atom`、`expanded_assets/v1.2.5` 与附件 digest；v1.2.4 客户端应用内更新应可发现 `1.2.5 > 1.2.4` 并提示升级。
+  - 备注：`gh api releases/latest` 确认最新 Release 为 `v1.2.5`（Latest，非 draft / prerelease），附件 `BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk` 大小 76,327,870 字节、GitHub digest `sha256:86b7d00a3c53f00b9bf2a15c85416c33c38535fea9cae1cfd29100a0a6dfee56` 与本地一致；网页回退实测 `expanded_assets/v1.2.5` 返回 APK 链接与相同 sha256 摘要，`releases.atom` 已包含 v1.2.5 条目；v1.2.4 客户端应用内更新可发现 `1.2.5 > 1.2.4` 并提示升级；工作区 APK 已清理。
