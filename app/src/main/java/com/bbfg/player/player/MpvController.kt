@@ -130,6 +130,14 @@ object MpvController {
     private var pendingVideoW = 0
     private var pendingVideoH = 0
     private var pendingVideoRotation = 0
+    // [2026-12-29 起播闪烁第二次修复] 起播几何门控状态
+    private var awaitingFirstGeometry = false
+    private var awaitingSurfaceLayout = false
+    private var autoResumeAfterGeometry = false
+    private var loadGeneration = 0
+    private var firstFrameGateTimeoutRunnable: Runnable? = null
+    // 只有新文件触发 FILE_LOADED / VIDEO_RECONFIG 后的几何才允许解除门控，避免旧 pending 误放行
+    private var geometrySyncSeenForLoad = false
     private val lsfgNativeLock = Any()
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -385,6 +393,7 @@ object MpvController {
             val (capW, capH) = captureSize()
             if (capW == lsfgWidth && capH == lsfgHeight) {
                 if (hotRebindOutputSurface(surface, newW, newH, sameSurface = false, capW = capW, capH = capH)) {
+                    maybeCompleteSurfaceLayout(newW, newH)
                     return
                 }
             }
@@ -404,6 +413,7 @@ object MpvController {
         // binding for a full restart path.
         if (surfaceChanged) lsfgAttemptKey = ""
         applyFrameGenOutput(force = true)
+        maybeCompleteSurfaceLayout(newW, newH)
     }
 
     /** [2026-12-29 旋转黑屏修复] 仅调用原生 setOutputSurface 热更新输出 swapchain，保留 FXFG 流与捕获线程。 */
@@ -475,6 +485,7 @@ object MpvController {
                         "capture=${lsfgWidth}x$lsfgHeight (skip restart)",
                 )
             }
+            maybeCompleteSurfaceLayout(width, height)
             return
         }
 
@@ -483,6 +494,8 @@ object MpvController {
         if (lsfgActive) {
             if (!sizeChanged) {
                 DiagLog.log("surface", "skip duplicate FXFG resize (same size)")
+                // [2026-12-29 起播闪烁第二次修复] 输出配置已匹配目标尺寸，检查是否可以撤除幕布
+                maybeCompleteSurfaceLayout(width, height)
                 return
             }
             displayWidth = width
@@ -494,6 +507,7 @@ object MpvController {
             val captureUnchanged = capW == lsfgWidth && capH == lsfgHeight
             if (surface != null && surface.isValid && captureUnchanged) {
                 if (hotRebindOutputSurface(surface, width, height, sameSurface = true, capW = capW, capH = capH)) {
+                    maybeCompleteSurfaceLayout(width, height)
                     return
                 }
             }
@@ -506,18 +520,27 @@ object MpvController {
             applySurfaceFrameRate(if (fgEnabled) deviceRefreshRate else 0.0)
             // 仅捕获尺寸真的变化（或 surface 无效/热重绑失败）时才重建，缩短延迟到 150ms
             scheduleLsfgRestart(delayMs = 150L)
+            maybeCompleteSurfaceLayout(width, height)
             return
         }
 
         displayWidth = width
         displayHeight = height
-        if (!surfaceAttached) return
-        if (width == lastSurfaceWidth && height == lastSurfaceHeight) return
+        if (!surfaceAttached) {
+            maybeCompleteSurfaceLayout(width, height)
+            return
+        }
+        if (width == lastSurfaceWidth && height == lastSurfaceHeight) {
+            maybeCompleteSurfaceLayout(width, height)
+            return
+        }
         lastSurfaceWidth = width
         lastSurfaceHeight = height
         DiagLog.log("surface", "size=${width}x$height")
         runCatching { mpvCore.setPropertyString("android-surface-size", "${width}x$height") }
             .onFailure { DiagLog.log("surface", "设置 android-surface-size 失败: ${it.message}") }
+        // [2026-12-29 起播闪烁第二次修复] 输出管道已按新尺寸配置，若比例匹配目标则撤除幕布并恢复播放
+        maybeCompleteSurfaceLayout(width, height)
     }
 
     private fun normalizeOrientation(width: Int, height: Int): Pair<Int, Int> {
@@ -1395,9 +1418,17 @@ object MpvController {
         videoLoaded = false
         pendingLsfgCommit = null
         pendingStartPosition = startPosition.coerceAtLeast(0.0)
+        // [2026-12-29 起播闪烁第二次修复] 起播几何门控：新文件 geometry + SurfaceView 布局都就绪前不推进播放
+        loadGeneration++
+        cancelFirstFrameGateTimeout()
+        mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        awaitingFirstGeometry = true
+        awaitingSurfaceLayout = true
+        autoResumeAfterGeometry = true
+        geometrySyncSeenForLoad = false
         DiagLog.log(
             "load",
-            "title=$title url=${safeUrl(url)} headers=${headers.keys.joinToString(",")} subs=${subtitles.size}",
+            "gen=$loadGeneration title=$title url=${safeUrl(url)} headers=${headers.keys.joinToString(",")} subs=${subtitles.size}",
         )
         val userHeaders = appContext?.let { MpvConfManager.userHeaderFields(it) }.orEmpty()
         val headerString = (listOf(userHeaders) + headers.entries.map { "${it.key}: ${it.value}" })
@@ -1415,6 +1446,9 @@ object MpvController {
             it.copy(
                 ready = false,
                 playing = true,
+                // 门控期间先暂停 mpv/状态，避免错误几何下进度提前推进；放行时再恢复
+                paused = true,
+                firstFrameReady = false,
                 title = title,
                 error = null,
                 position = 0.0,
@@ -1424,7 +1458,7 @@ object MpvController {
                 estimatedFps = 0.0,
                 // [2026-12-29 起播闪烁修复] 不再清零 videoWidth/videoHeight/videoRotation：
                 // 保留上一有效几何作为过渡，避免 aspectControlledFrame 瞬间退回 screenAspect 比例；
-                // 新视频的 w/h/rotate 会经 60ms 防抖一次性原子提交并覆盖。
+                // 新视频的 w/h/rotate 会经防抖/同步读取一次性原子提交并覆盖。
                 lsfgAutoPassthrough = false,
                 lsfgInputFps = 0.0,
                 lsfgGeneratedFps = 0.0,
@@ -1432,20 +1466,19 @@ object MpvController {
                 lsfgError = null,
             )
         }
-        // 以当前有效几何作为 pending 初始值，等待新视频参数到来后覆盖
-        pendingVideoW = _state.value.videoWidth
-        pendingVideoH = _state.value.videoHeight
-        pendingVideoRotation = _state.value.videoRotation
-        mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        // [2026-12-29 起播闪烁第二次修复] pending 从 0 开始：_state 仍保留上一部几何用于过渡布局，
+        // 但门控只能由新文件到达后的几何解除，避免旧视频的 pending 值在 60ms 防抖回调里误放行。
+        pendingVideoW = 0
+        pendingVideoH = 0
+        pendingVideoRotation = 0
+        // loadfile 前将 mpv 置为暂停，直到几何门控放行（maybeReleaseFirstFrameGate）再恢复播放
+        runCatching { mpvCore.setPropertyBoolean("pause", true) }
         runCatching { mpvCore.command(arrayOf("loadfile", playableUrl(url), "replace")) }
             .onFailure {
                 DiagLog.log("load", "loadfile 失败: ${it.message}")
                 _state.update { s -> s.copy(error = it.message) }
         }
-        // Always start playback automatically, even if a previous file or the
-        // user config left mpv paused.
-        runCatching { mpvCore.setPropertyBoolean("pause", false) }
-        _state.update { it.copy(playing = true, paused = false) }
+        scheduleFirstFrameGateTimeout(loadGeneration)
     }
 
     fun stop() {
@@ -1454,6 +1487,12 @@ object MpvController {
         mainHandler.removeCallbacks(restoreSmoothing)
         mainHandler.removeCallbacks(containerFpsCheck)
         mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        cancelFirstFrameGateTimeout()
+        loadGeneration++
+        awaitingFirstGeometry = false
+        awaitingSurfaceLayout = false
+        autoResumeAfterGeometry = false
+        geometrySyncSeenForLoad = false
         pendingVideoW = 0
         pendingVideoH = 0
         pendingVideoRotation = 0
@@ -1482,6 +1521,12 @@ object MpvController {
         mainHandler.removeCallbacks(restoreSmoothing)
         mainHandler.removeCallbacks(containerFpsCheck)
         mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        cancelFirstFrameGateTimeout()
+        loadGeneration++
+        awaitingFirstGeometry = false
+        awaitingSurfaceLayout = false
+        autoResumeAfterGeometry = false
+        geometrySyncSeenForLoad = false
         pendingVideoW = 0
         pendingVideoH = 0
         pendingVideoRotation = 0
@@ -1505,11 +1550,27 @@ object MpvController {
     }
 
     fun togglePause() {
+        // [2026-12-29 起播闪烁第二次修复] 门控期间 mpv 处于内部暂停；toggle 视为恢复播放意图
+        if (awaitingFirstGeometry || awaitingSurfaceLayout || !_state.value.firstFrameReady) {
+            autoResumeAfterGeometry = true
+            return
+        }
         val cur = runCatching { mpvCore.getPropertyBoolean("pause") }.getOrNull() ?: false
         setPause(!cur)
     }
 
     fun setPause(paused: Boolean) {
+        // [2026-12-29 起播闪烁第二次修复] 门控放行前：手动暂停则取消自动恢复；播放意图保持底层暂停，
+        // 等几何与布局都就绪后由 maybeReleaseFirstFrameGate 统一恢复，避免幕布期间进度提前推进。
+        if (awaitingFirstGeometry || awaitingSurfaceLayout || !_state.value.firstFrameReady) {
+            if (paused) {
+                autoResumeAfterGeometry = false
+                runCatching { mpvCore.setPropertyBoolean("pause", true) }
+            } else {
+                autoResumeAfterGeometry = true
+            }
+            return
+        }
         runCatching { mpvCore.setPropertyBoolean("pause", paused) }
     }
 
@@ -2167,22 +2228,131 @@ object MpvController {
         if (w <= 0 || h <= 0) return
         val rot = normalizeVideoRotation(pendingVideoRotation)
         val cur = _state.value
-        if (cur.videoWidth == w && cur.videoHeight == h && cur.videoRotation == rot) return
+        val changed = cur.videoWidth != w || cur.videoHeight != h || cur.videoRotation != rot
+        if (changed) {
+            DiagLog.log(
+                "video-geom",
+                "commit ${cur.videoWidth}x${cur.videoHeight}@${cur.videoRotation} -> ${w}x${h}@${rot}",
+            )
+            _state.update { it.copy(videoWidth = w, videoHeight = h, videoRotation = rot) }
+            if (fgEnabled) applyFrameGenOutput(force = false)
+        }
+        // [2026-12-29 起播闪烁第二次修复] 仅当新文件已触发 FILE_LOADED / VIDEO_RECONFIG 同步后，
+        // 首组有效几何提交才解除几何等待；再检查 SurfaceView 尺寸是否匹配目标比例，未匹配则等 relayout。
+        if (awaitingFirstGeometry && geometrySyncSeenForLoad) {
+            awaitingFirstGeometry = false
+            DiagLog.log(
+                "first-frame-gate",
+                "geom-commit gen=$loadGeneration ${w}x${h}@${rot} changed=$changed",
+            )
+            maybeCompleteSurfaceLayout(displayWidth, displayHeight)
+            maybeReleaseFirstFrameGate("geom-commit")
+        }
+    }
+
+    // ---------------- [2026-12-29 起播闪烁第二次修复] 起播几何门控 ----------------
+
+    private fun cancelFirstFrameGateTimeout() {
+        firstFrameGateTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        firstFrameGateTimeoutRunnable = null
+    }
+
+    private fun scheduleFirstFrameGateTimeout(generation: Int) {
+        cancelFirstFrameGateTimeout()
+        val runnable = Runnable {
+            if (generation != loadGeneration) return@Runnable
+            firstFrameGateTimeoutRunnable = null
+            if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout) return@Runnable
+            DiagLog.log(
+                "first-frame-gate",
+                "timeout gen=$generation geometryDone=${!awaitingFirstGeometry} layoutDone=${!awaitingSurfaceLayout} forceRelease=true",
+            )
+            awaitingFirstGeometry = false
+            awaitingSurfaceLayout = false
+            maybeReleaseFirstFrameGate("timeout", force = true)
+        }
+        firstFrameGateTimeoutRunnable = runnable
+        mainHandler.postDelayed(runnable, 800L)
+    }
+
+    private fun gateTargetAspect(): Float? {
+        val st = _state.value
+        return when (st.aspectMode) {
+            "stretch" -> null
+            "16:9" -> 16f / 9f
+            "4:3" -> 4f / 3f
+            else -> {
+                val vw0 = st.videoWidth
+                val vh0 = st.videoHeight
+                if (vw0 <= 0 || vh0 <= 0) return null
+                val rotated = ((st.videoRotation % 180) + 180) % 180 != 0
+                val vw = if (rotated) vh0 else vw0
+                val vh = if (rotated) vw0 else vh0
+                vw.toFloat() / vh.toFloat()
+            }
+        }
+    }
+
+    private fun surfaceLayoutMatchesGateTarget(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        if (_state.value.aspectMode == "stretch") return true
+        val target = gateTargetAspect() ?: return false
+        if (!target.isFinite() || target <= 0f) return false
+        val actual = width.toFloat() / height.toFloat()
+        val relErr = kotlin.math.abs(actual - target) / target
+        return relErr <= 0.03f
+    }
+
+    /** 当几何已提交且当前 SurfaceView 尺寸与目标比例匹配（相对误差 ≤3%）时解除布局等待。 */
+    private fun maybeCompleteSurfaceLayout(width: Int, height: Int) {
+        if (awaitingFirstGeometry || !awaitingSurfaceLayout) return
+        if (width <= 0 || height <= 0) return
+        if (!surfaceLayoutMatchesGateTarget(width, height)) return
+        awaitingSurfaceLayout = false
         DiagLog.log(
-            "video-geom",
-            "commit ${cur.videoWidth}x${cur.videoHeight}@${cur.videoRotation} -> ${w}x${h}@${rot}",
+            "first-frame-gate",
+            "surface-ready gen=$loadGeneration size=${width}x$height aspect=${_state.value.aspectMode}",
         )
-        _state.update { it.copy(videoWidth = w, videoHeight = h, videoRotation = rot) }
-        if (fgEnabled) applyFrameGenOutput(force = false)
+        maybeReleaseFirstFrameGate("surface-ready")
+    }
+
+    /** 仅当几何与布局均就绪（或超时强制放行）时撤除黑幕并恢复播放。 */
+    private fun maybeReleaseFirstFrameGate(reason: String, force: Boolean = false) {
+        if (!force && (awaitingFirstGeometry || awaitingSurfaceLayout)) return
+        if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout) return
+        cancelFirstFrameGateTimeout()
+        val resume = autoResumeAfterGeometry
+        autoResumeAfterGeometry = false
+        if (resume) {
+            runCatching { mpvCore.setPropertyBoolean("pause", false) }
+            _state.update { it.copy(firstFrameReady = true, paused = false, playing = true) }
+        } else {
+            // 门控期间用户明确暂停：撤除幕布但保持暂停，避免错误显示为播放中
+            runCatching { mpvCore.setPropertyBoolean("pause", true) }
+            _state.update { it.copy(firstFrameReady = true, paused = true) }
+        }
+        DiagLog.log(
+            "first-frame-gate",
+            "release gen=$loadGeneration reason=$reason force=$force autoResume=$resume",
+        )
     }
 
     /** 在 FILE_LOADED / VIDEO_RECONFIG 时同步读取一次视频几何，再走同一防抖/原子提交。 */
     private fun syncVideoParamsFromMpv() {
+        // FILE_LOADED 会先把 ready 置 true；新 load() 已置 ready=false，因此加载完成前的旧 VIDEO_RECONFIG 不会解除门控
+        if (awaitingFirstGeometry && _state.value.ready) geometrySyncSeenForLoad = true
         val w = propInt("video-params/w") ?: 0
         val h = propInt("video-params/h") ?: 0
         val rot = propInt("video-params/rotate") ?: 0
-        if (w > 0) pendingVideoW = w
-        if (h > 0) pendingVideoH = h
+        // [2026-12-29 起播闪烁第二次修复] 门控期间的新文件事件以本次读取结果为准（缺失值置 0），
+        // 不沿用 load() 前遗留的 pending 宽高；w/h 都有效时直接原子提交，不等 60ms。
+        if (awaitingFirstGeometry) {
+            pendingVideoW = if (w > 0) w else 0
+            pendingVideoH = if (h > 0) h else 0
+        } else {
+            if (w > 0) pendingVideoW = w
+            if (h > 0) pendingVideoH = h
+        }
         pendingVideoRotation = rot
         if (pendingVideoW > 0 && pendingVideoH > 0) {
             mainHandler.removeCallbacks(videoParamsCommitRunnable)

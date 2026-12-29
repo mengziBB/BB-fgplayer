@@ -31,6 +31,20 @@
   - `SkipMarkerSheet` 的开关/滑块/清除全部回调统一调用 `saveCurrentSkipScope()` 仅保存到当前作用域；同一目录或同一播放列表内切集共享；切换目录或播放列表得到新 scope 默认关闭且使用默认时长。
 - 验证：本次仍**不生成 APK**，执行 `scripts\build-apk.ps1 -Task compileDebugKotlin` → `BUILD SUCCESSFUL in 30s`，0 编译错误；工作区 APK 数量 0。
 
+## 第 3 次修改：起播闪烁第二次修复（起播几何门控 + 纯黑幕布）（2026-12-29）
+
+- **问题**：`load()` 发送 `loadfile` 后立即 `pause=false`，未等待新视频 `video-params/w,h,rotate` 到位与 `SurfaceView` 完成 relayout；首次打开（16:9 占位）/切视频（保留上一部几何）时 mpv 与 FXFG 以错误比例提前输出，且进度已前进。
+- `PlayerState.kt`：新增 `firstFrameReady: Boolean = true`（默认 true 防止异常状态永久黑屏，每次 `load()` 置 false）。
+- `MpvController.kt`：
+  - 新增起播门控状态 `awaitingFirstGeometry`、`awaitingSurfaceLayout`、`autoResumeAfterGeometry`、`loadGeneration`、`firstFrameGateTimeoutRunnable`（800ms 兜底强制放行并写 `DiagLog`）；新增 `geometrySyncSeenForLoad` 防止旧 pending 宽高误放行新视频。
+  - `load()`：`loadGeneration++`，取消旧超时与 `videoParamsCommitRunnable`，置两个 awaiting 为 true；状态置 `firstFrameReady=false`、`playing=true`、`paused=true`；pending 宽高清零（`_state` 仍保留上一部几何用于过渡布局）；在 `loadfile` 前设置 mpv `pause=true`，删除结尾立即 `pause=false`，并启动 800ms 超时。
+  - `syncVideoParamsFromMpv()`：FILE_LOADED / VIDEO_RECONFIG 时以本次读取几何为准，w/h 有效即直接原子提交，不等 60ms；`commitPendingVideoParams()` 在新文件事件到达后首组有效几何提交时解除 `awaitingFirstGeometry`。
+  - `updateSurfaceSize()` / `attachDisplaySurface()`：几何提交后校验 SurfaceView 比例，`stretch` 直接通过，其余按当前 `aspectMode`（fit/fill/16:9/4:3，考虑 rotation 交换宽高）相对误差 ≤3% 判定；匹配后解除 `awaitingSurfaceLayout`，并在输出管道配置完成后调用 `maybeReleaseFirstFrameGate`。
+  - `maybeReleaseFirstFrameGate()`：仅几何与布局都就绪（或超时）时同刻撤除幕布；`autoResumeAfterGeometry=true` 时置 mpv `pause=false` 并更新 `paused=false`；门控期间手动 `setPause(true)` 会置 `autoResumeAfterGeometry=false` 保持暂停；`stop()` / `reloadCore()` 清理状态与超时并重置 `firstFrameReady=true`。单曲循环不经过 `load()`，不重置门控。
+- `PlayerScreen.kt`：在播放器外层 `Box` 的 `AndroidView(SurfaceView)` 之后、手势层与控制条之前，当 `!state.firstFrameReady` 时绘制 `Box(Modifier.fillMaxSize().background(Color.Black))` 纯黑不透明幕布，不加动画、不拦截触摸。
+- 未修改 `README.md`，未改动 `TextureView`、双 FXFG 流、包名、`libfxfg-android.so` / `libc++_shared.so` 与 `egl-output-format=rgba8` 回退逻辑。
+- 验证：按用户本次要求生成 APK，执行 `scripts\build-apk.ps1 -Task assembleDebug` → `BUILD SUCCESSFUL`，`versionName 1.2.4 / versionCode 15 / arm64-v8a`；APK 已复制到桌面，仓库工作区不保留 `.apk`。
+
 ---
 
 ## 已发布归档：v1.2.4 紧急加修（versionCode 15，2026-12-29）

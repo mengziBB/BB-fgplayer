@@ -53,4 +53,6 @@ data class PlayerState(
     val secondarySubId: String = "no",
     val subCodepage: String = "auto",
     val aspectMode: String = "fit",
+    // [2026-12-29 起播闪烁第二次修复] 首帧几何门控：默认 true 避免异常状态下永久黑幕；每次 load() 置为 false
+    val firstFrameReady: Boolean = true,
 )

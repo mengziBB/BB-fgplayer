@@ -1095,6 +1095,12 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             }
         }
 
+        // [2026-12-29 起播闪烁第二次修复] 纯黑幕布：首帧几何与 SurfaceView 布局就绪前遮住形变过渡；
+        // 位于手势层与控制条之下，不拦截触摸事件，也不做任何动画避免额外闪烁。
+        if (!state.firstFrameReady) {
+            Box(Modifier.fillMaxSize().background(Color.Black))
+        }
+
         Box(
             Modifier
                 .fillMaxSize()
