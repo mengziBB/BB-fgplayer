@@ -29,6 +29,9 @@ keystore.properties
 .vscode/
 .DS_Store
 
-# Local logs (archived build notes under docs/build-notes are tracked explicitly)
+# Local logs / internal drafts / archived notes (kept locally only, never commit)
 *.log
-!docs/build-notes/*.log
+CHANGELOG_DRAFT.md
+TODO_PROGRESS.md
+docs/build-notes/
+docs/debugging/

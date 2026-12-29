@@ -1,6 +1,6 @@
-# MPV-FXFG Standalone 构建与溯源文档
+# BB-fgplayer 构建与溯源文档
 
-> 独立归档与可复现构建仓库（非 Fork），锁定 Android MPV + Frayxel（FXFG）Vulkan Compute 实时插帧工程，防止上游仓库后续变动或消失影响构建与溯源。
+> 独立归档与可复现构建仓库（非 Fork），基于 Android MPV + Frayxel（FXFG）Vulkan Compute 实时插帧工程，完整保留开源溯源信息。
 
 ## 1. 项目定位与来源说明
 
@@ -9,34 +9,24 @@
 | 组成 | 来源 | 本仓库位置 / 版本 |
 | --- | --- | --- |
 | 主体播放工程 | [`xlocalmanx/MPV-FXFG`](https://github.com/xlocalmanx/MPV-FXFG)（fork 基准：`mengziBB/MPV-FXFG`） | 根目录源码；commit `5cb82d7d7597a830831fd93a0409ed557074b3f4`，tag `1.0.3` |
-| 上游插帧 SDK 快照 | [`shiquc/Frayxel-Frame-Generation`](https://github.com/shiquc/Frayxel-Frame-Generation) | `upstream/Frayxel-Frame-Generation/`；commit `ff148150241988225eae8f19eadaa23ad85fda00`（MIT） |
+| 上游插帧参考工程 | [`shiquc/Frayxel-Frame-Generation`](https://github.com/shiquc/Frayxel-Frame-Generation)（MIT） | 仅作开源溯源与致谢；本仓库不再包含其源码快照 |
 | Android 适配层 | 上游 `Frayxel-Android` | 未公开，因此**仓库内不包含其源码**；预编译二进制已内置于主体工程 |
-| 原工程 README 留档 | `MPV-FXFG/README.md` 原文 | [`UPSTREAM_MPV_FXFG_README.md`](UPSTREAM_MPV_FXFG_README.md) |
-| 构建与校验记录 | 本次实际构建产物 | [`build-notes/`](build-notes/) |
 
 **核心差异与事实说明：**
 
 - **SPIR-V 已内嵌在预编译库中**：`app/src/main/jniLibs/arm64-v8a/libfxfg-android.so` 已内嵌 SPIR-V 着色器字节码，仓库内**没有独立 `.spv` 文件**；`app/src/main/cpp/CMakeLists.txt` 虽引用 `../Frayxel-Android`，但 `app/build.gradle.kts` 未配置 `externalNativeBuild`，Gradle 构建不重编该 `.so`，因此无需 `Frayxel-Android` 源码即可产出 APK。
-- **上游无 Android 代码**：`upstream/Frayxel-Frame-Generation/` 仅含 Windows/桌面侧 Vulkan 参考实现，不含 Android / `AHardwareBuffer` 适配代码，仅作参考快照留存。
+- **上游插帧工程无 Android 代码**：`shiquc/Frayxel-Frame-Generation` 仅含 Windows/桌面侧 Vulkan 参考实现，不含 Android / `AHardwareBuffer` 适配代码，仅作开源溯源与致谢，其源码快照已从本仓库移除。
 - **内置二进制**：`app/src/main/jniLibs/arm64-v8a/` 包含 `libfxfg-android.so`（3,389,224 B）与 `libc++_shared.so`；`libmpv.so` 等由依赖 `dev.jdtech.mpv:libmpv:1.1.0` 提供。
 - **Anime4K 着色器**：`app/src/main/assets/shaders/Anime4K/` 共 39 个 `.glsl`。
 - 本仓库不含 `gradlew` / `gradle/wrapper`，构建时直接调用便携或本机 Gradle（见第 3 节）。
 
 ```text
-MPV-FXFG-Standalone/
+BB-fgplayer/
 ├── app/                                  # 主体 Android 工程（含 jniLibs/arm64-v8a/libfxfg-android.so 与 Anime4K 着色器）
 ├── build.gradle.kts, settings.gradle.kts, gradle.properties, LICENSE
 ├── docs/
-│   ├── BUILD.md                           # 本构建与溯源文档
-│   ├── UPSTREAM_MPV_FXFG_README.md       # 原 MPV-FXFG README 原文
-│   ├── debugging/
-│   │   └── 2026-12-24-vivo-pad5-fxfg-compat.md  # vivo Pad 5 / 天玑设备兼容性排查记录
-│   └── build-notes/                      # 脱敏后的 APK 校验与 Gradle 构建日志
-│       ├── verify-apk.txt
-│       ├── gradle-assembleDebug.log
-│       └── gradle-assembleRelease.log
-├── upstream/
-│   └── Frayxel-Frame-Generation/         # 上游源码快照（MIT，含 LICENSE 与 PROVENANCE.md）
+│   ├── BUILD.md                          # 本构建与溯源文档
+│   └── CHANGELOG.md                      # 历史版本变更记录
 ├── scripts/
 │   └── build-apk.ps1                     # Windows + pwsh 参数化构建脚本（无任何密钥/个人路径）
 ├── .gitignore
@@ -45,7 +35,7 @@ MPV-FXFG-Standalone/
 
 ## 2. APK 下载
 
-最新安装包与 `SHA256SUMS.txt` 请前往 [GitHub Releases](https://github.com/mengziBB/MPV-FXFG-Standalone/releases/latest) 页面查看与下载。
+最新安装包与更新说明请前往 [GitHub Releases](https://github.com/mengziBB/BB-fgplayer/releases/latest) 页面查看与下载。
 
 ## 3. 本机可复现构建（Windows + `pwsh`）
 
@@ -74,6 +64,9 @@ MPV-FXFG-Standalone/
 **用法：**
 
 ```powershell
+# 仅编译 Debug Kotlin（验证编译，不产出 APK）
+pwsh -NoProfile -File scripts\build-apk.ps1 -Task compileDebugKotlin
+
 # Debug（默认任务；自动使用本机 Android debug keystore 签名）
 pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug
 
@@ -111,21 +104,15 @@ pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleRelease
 - 首次构建需联网访问 `google()`、`mavenCentral()`、`plugins.gradle.org` 与 `jitpack.io`。
 - 本次实测曾出现：`mergeDebugJavaResource` 在 Windows 下偶发 `zip-cache` 文件占用（删除 `app\build\intermediates\incremental\debug-mergeJavaRes\zip-cache` 后重跑即可）；`lintVitalRelease` 打印 Kotlin 元数据版本不兼容告警（`2.2.0 vs 2.0.0`）但不阻断构建。
 
-**归档校验记录**：`build-notes/verify-apk.txt` 为两个 APK 的包信息与 `lib/`、`assets/` 校验摘要；`build-notes/gradle-assembleDebug.log` 与 `gradle-assembleRelease.log` 为实际构建日志。日志中本机路径已脱敏为 `<WORKSPACE>`、`<HOME>`、`<GRADLE_USER_HOME>`、`<USER>` 占位符。
-
 ## 4. 许可协议与第三方声明
 
 - 本仓库主体工程遵循 **GNU General Public License v3.0 or later（`GPL-3.0-or-later`）**，完整条款见根目录 [`LICENSE`](../LICENSE)。主体源码源自 `MPV-FXFG`，并打包 `dev.jdtech.mpv:libmpv:1.1.0`（GPL-3.0-or-later）；分发 APK 时请遵守 GPLv3 对应源码提供义务。
-- `upstream/Frayxel-Frame-Generation/`（含其 `LICENSE` 与 `PROVENANCE.md`）遵循 **MIT** 许可，版权归 `shiquc` 所有。
+- `Frayxel-Frame-Generation` 上游工程遵循 **MIT** 许可，版权归 `shiquc` 所有；本仓库仅内置其预编译 Android 库，不再包含上游源码快照。
 - `app/src/main/assets/shaders/Anime4K/` 着色器来自 `bloc97/Anime4K`，遵循 **MIT** 许可。
-- 完整原始声明与致谢见 [`UPSTREAM_MPV_FXFG_README.md`](UPSTREAM_MPV_FXFG_README.md)。
 
-## 5. 致谢与原 README 入口
+## 5. 致谢与开源入口
 
-- 原工程 README 全文：[`UPSTREAM_MPV_FXFG_README.md`](UPSTREAM_MPV_FXFG_README.md)
-- 构建与校验记录：[`build-notes/`](build-notes/)（含 `verify-apk.txt`、两份 Gradle 构建日志）
-- 感谢 [`xlocalmanx/MPV-FXFG`](https://github.com/xlocalmanx/MPV-FXFG)、[`shiquc/Frayxel-Frame-Generation`](https://github.com/shiquc/Frayxel-Frame-Generation)、[`bloc97/Anime4K`](https://github.com/bloc97/Anime4K)、[`jarnedemeulemeester/libmpv-android`](https://github.com/jarnedemeulemeester/libmpv-android) 等开源项目。
-
-## 6. 相关调试文档
-
-- [vivo Pad 5 / 天玑设备 FXFG 兼容性排查记录](debugging/2026-12-24-vivo-pad5-fxfg-compat.md)
+- 主体工程：[`xlocalmanx/MPV-FXFG`](https://github.com/xlocalmanx/MPV-FXFG)
+- 上游插帧参考工程：[`shiquc/Frayxel-Frame-Generation`](https://github.com/shiquc/Frayxel-Frame-Generation)
+- 着色器：[`bloc97/Anime4K`](https://github.com/bloc97/Anime4K)
+- 感谢 [`jarnedemeulemeester/libmpv-android`](https://github.com/jarnedemeulemeester/libmpv-android) 等开源项目。
