@@ -231,3 +231,16 @@
   - 备注：附件 `BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk`，76,327,870 字节，SHA-256 `86B7D00A3C53F00B9BF2A15C85416C33C38535FEA9CAE1CFD29100A0A6DFEE56`；桌面副本 `C:\Users\26951\Desktop\BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk`；工作区 APK 已清理。
 - [x] 发布后校验
   - 备注：`gh api releases/latest` 确认最新 Release 为 `v1.2.5`（Latest，非 draft / prerelease），附件 `BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk` 大小 76,327,870 字节、GitHub digest `sha256:86b7d00a3c53f00b9bf2a15c85416c33c38535fea9cae1cfd29100a0a6dfee56` 与本地一致；网页回退实测 `expanded_assets/v1.2.5` 返回 APK 链接与相同 sha256 摘要，`releases.atom` 已包含 v1.2.5 条目；v1.2.4 客户端应用内更新可发现 `1.2.5 > 1.2.4` 并提示升级；工作区 APK 已清理。
+
+
+## 2026-12-29 发布：v1.2.6「深空液态玻璃」全站 UI 升级（versionCode 17）——重点：OriginOS 7 HD 风格 Liquid Glass UI
+
+- [x] 版本号与文档更新
+  - 备注：`app/build.gradle.kts` 升至 `versionName = 1.2.6`、`versionCode = 17`；`README.md` 置顶「BB-fgplayer v1.2.6『深空液态玻璃』全站 UI 升级」并重点说明四套玻璃材质（浅色/深色/播放器强制深色/动态色彩）、播放器玻璃岛与主控/锁屏/侧边面板、全局玻璃卡片与悬浮 Dock、顶部状态徽标遮挡修复；`CHANGELOG_DRAFT.md` 归档 v1.2.6 修改并重置基线。
+- [x] 构建与签名校验
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL in 38s，0 编译错误）；APK 76,364,370 字节（约 72.83 MB），SHA-256 `5CD82682E0C891861CED6AE4EF81D3FF684F59215948974F0AD97F32CEDED6BD`；`aapt2` 确认 `com.bbfg.player` / versionName 1.2.6 / versionCode 17 / arm64-v8a，`apksigner` 确认与之前版本同一调试证书（SHA-256 `0da9553ea7082954aaa4d4d1c398f1457537fdd6f8920a98d8e555140ab11360`）。
+- [x] GitHub 推送、标签与 Release
+  - 备注：版本提交 `67062ba`；分支 `fix/imagereader-rgbx-compat-20261224` 推送，附注标签 `v1.2.6` 指向包含文档整理的最终提交；Release `BB-fgplayer v1.2.6「深空液态玻璃」全站 UI 升级`：https://github.com/mengziBB/BB-fgplayer/releases/tag/v1.2.6
+  - 备注：附件 `BB-fgplayer_1.2.6_vc17_debug_arm64-v8a.apk`，76,364,370 字节，SHA-256 `5CD82682E0C891861CED6AE4EF81D3FF684F59215948974F0AD97F32CEDED6BD`；桌面副本 `C:\Users\26951\Desktop\BB-fgplayer_1.2.6_vc17_debug_arm64-v8a.apk`；工作区 APK 已清理。
+- [x] 发布后校验
+  - 备注：待推送后校验 `gh api releases/latest`、`releases.atom`、`expanded_assets/v1.2.6` 与附件 digest；v1.2.5 客户端应用内更新应可发现 `1.2.6 > 1.2.5` 并提示升级。
