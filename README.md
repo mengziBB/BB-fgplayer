@@ -36,8 +36,8 @@ BB-fgplayer（原 MPV-FXFG Standalone / BBplayer）是一个独立归档、可�
 
 ## 源码与开发
 
-- `main` 分支已同步最新功能源码、构建脚本与更新记录（日常开发分支：[`fix/imagereader-rgbx-compat-20261224`](https://github.com/mengziBB/BB-fgplayer/tree/fix/imagereader-rgbx-compat-20261224)）。
-- 构建与校验说明见 [docs/BUILD.md](./docs/BUILD.md)；发布归档与开发进度见 [CHANGELOG_DRAFT.md](./CHANGELOG_DRAFT.md) 和 [TODO_PROGRESS.md](./TODO_PROGRESS.md)。
+- 最新源码维护在 `main` 分支（原开发分支 `fix/imagereader-rgbx-compat-20261224` 已合并）。
+- 本文件为精简主页介绍；原开发分支的详细历史版本说明已归档至 [docs/CHANGELOG.md](./docs/CHANGELOG.md)，构建与校验说明见 [docs/BUILD.md](./docs/BUILD.md)，发布归档与开发进度见 [CHANGELOG_DRAFT.md](./CHANGELOG_DRAFT.md) 和 [TODO_PROGRESS.md](./TODO_PROGRESS.md)。
 - 构建环境：Windows + PowerShell 7、JDK 17、Gradle 8.14.3、Android SDK `platforms;android-35` / `build-tools;35.0.0`；仓库不包含 `gradlew`，使用 `scripts/build-apk.ps1` 构建（示例：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug`）。
 
 ## 来源与许可
