@@ -21,10 +21,14 @@ internal val PanelToolbarChipFontSize = 15.sp
 internal val PanelTopChipHeight = 40.dp
 internal val PanelTopChipFontSize = 13.sp
 
-internal val PanelChipSelectedContainer = Color(0xFF00A896)
-internal val PanelChipSelectedBorder = Color(0xFF66FFF2)
-internal val PanelChipUnselectedContainer = Color.White.copy(alpha = 0.08f)
-internal val PanelChipUnselectedBorder = Color.White.copy(alpha = 0.22f)
+// [2026-12-29] 全播放器按钮统一点击色：采用防误触锁屏按钮的深蓝渐变 + 天蓝描边
+internal val PanelBlueStart = Color(0xFF1E6FA8)
+internal val PanelBlueEnd = Color(0xFF123F68)
+internal val PanelBlueBorder = Color(0xFF8FD6FF)
+internal val PanelChipSelectedContainer = PanelBlueStart
+internal val PanelChipSelectedBorder = PanelBlueBorder
+internal val PanelChipUnselectedContainer = Color(0xFFB8D9F2).copy(alpha = 0.10f)
+internal val PanelChipUnselectedBorder = Color(0xFFB8D9F2).copy(alpha = 0.30f)
 internal val PanelChipUnselectedText = Color(0xFFD0D8D8)
 
 /**

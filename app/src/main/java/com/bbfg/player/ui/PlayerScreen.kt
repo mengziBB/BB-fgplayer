@@ -440,6 +440,16 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     fun playEpisode(entry: MediaEntry, allEntries: List<MediaEntry> = siblings) {
+        // [2026-12-29 起播闪烁修复] 单曲循环 / 仅一个视频 / 仍是当前 URL：不重新 loadfile，
+        // 不重置宽高与重启 FXFG，直接 seek 到 0 续播。
+        if (entry.url == activeRequest.url) {
+            pendingResumeJob?.cancel()
+            sheet = PlayerSheet.None
+            controlsVisible = false
+            MpvController.seekTo(0.0)
+            MpvController.setPause(false)
+            return
+        }
         // [T06] 播放列表 / 所有视频队列切集时保留 playlistId / fromAllVideos 语义
         val inPlaylist = activeRequest.playlistId != null
         val key = if (inPlaylist) {
@@ -735,6 +745,13 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             return@LaunchedEffect
         }
         val req = activeRequest
+        // [2026-12-29 起播闪烁修复] 单曲循环不重载文件（避免清零几何/重启 FXFG 造成形变闪烁）
+        if (playbackMode == PlaybackMode.SINGLE_LOOP) {
+            settings.updateHistoryPosition(req.url, 0.0, state.duration)
+            MpvController.seekTo(0.0)
+            MpvController.setPause(false)
+            return@LaunchedEffect
+        }
         val list = siblings.ifEmpty {
             runCatching {
                 loadPlayableSiblings(context.applicationContext, settings, req)
@@ -1805,8 +1822,11 @@ private fun Modifier.aspectControlledFrame(
         "4:3" -> 4f / 3f
         else -> null
     }
-    val targetAspect = fixedAspect ?: videoAspect ?: screenAspect
-    val safeAspect = targetAspect.takeIf { it.isFinite() && it > 0f } ?: screenAspect
+    // [2026-12-29 起播闪烁修复] 全新打开且视频尺寸尚未知时使用中性 16:9 占位，
+    // 不再用 screenAspect 强制拉伸成全屏比例；首组真实 (w,h,rotate) 到达后一次性切换。
+    val placeholderAspect = 16f / 9f
+    val targetAspect = fixedAspect ?: videoAspect ?: placeholderAspect
+    val safeAspect = targetAspect.takeIf { it.isFinite() && it > 0f } ?: placeholderAspect
     var w: Int
     var h: Int
     when (mode) {
@@ -2113,8 +2133,8 @@ private fun PlayerControls(
                     Modifier
                         .heightIn(min = 48.dp)
                         .clip(moreShape)
-                        .background(Color.Black.copy(alpha = 0.48f))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), moreShape)
+                        .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
+                        .border(1.5.dp, PanelBlueBorder, moreShape)
                         .clickable { onOpenSheet(PlayerSheet.More) }
                         .padding(horizontal = if (compactControls) 8.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2338,10 +2358,10 @@ private fun PlayerControls(
                 .clip(lockShape)
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF1E6FA8), Color(0xFF123F68)),
+                        listOf(PanelBlueStart, PanelBlueEnd),
                     ),
                 )
-                .border(1.5.dp, Color(0xFF8FD6FF), lockShape)
+                .border(1.5.dp, PanelBlueBorder, lockShape)
                 .clickable(onClick = onToggleLock),
             contentAlignment = Alignment.Center,
         ) {
@@ -2384,10 +2404,10 @@ private fun PlayerActionChip(
         modifier = modifier,
         // [2026-12-29 手机适配] 窄屏/横屏收紧按钮高度至 44dp
         minHeight = if (compact) 44.dp else 52.dp,
-        unselectedContainerColor = Color(0xFFB8D9F2).copy(alpha = 0.10f),
-        unselectedBorderColor = Color(0xFFB8D9F2).copy(alpha = 0.30f),
-        selectedContainerColor = Color(0xFF1E6FA8),
-        selectedBorderColor = Color(0xFF8FD6FF),
+        unselectedContainerColor = PanelChipUnselectedContainer,
+        unselectedBorderColor = PanelChipUnselectedBorder,
+        selectedContainerColor = PanelBlueStart,
+        selectedBorderColor = PanelBlueBorder,
         leadingIcon = {
             Icon(
                 icon,
@@ -2409,7 +2429,8 @@ private fun CircleIconButton(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f))
+            .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
+            .border(1.5.dp, PanelBlueBorder, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -2446,7 +2467,8 @@ private fun PrimaryPlaybackRow(
             Modifier
                 .size(sideSize)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
+                .border(1.5.dp, PanelBlueBorder, CircleShape)
                 .clickable(enabled = hasPrevious, onClick = onPrevious),
             contentAlignment = Alignment.Center,
         ) {
@@ -2462,7 +2484,8 @@ private fun PrimaryPlaybackRow(
             Modifier
                 .size(mainSize)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.54f))
+                .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
+                .border(1.5.dp, PanelBlueBorder, CircleShape)
                 .clickable(onClick = onTogglePause),
             contentAlignment = Alignment.Center,
         ) {
@@ -2478,7 +2501,8 @@ private fun PrimaryPlaybackRow(
             Modifier
                 .size(sideSize)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
+                .border(1.5.dp, PanelBlueBorder, CircleShape)
                 .clickable(enabled = hasNext, onClick = onNext),
             contentAlignment = Alignment.Center,
         ) {
@@ -2614,8 +2638,11 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
         )
         // [FIX-BLACK-TEXT] 侧边面板固定深色半透明底 + 白字；之前跟随浅色主题导致黑底黑字
         val panelDarkScheme = darkColorScheme(
-            primary = Color(0xFF9CF1F0),
-            onPrimary = Color(0xFF003737),
+            // [2026-12-29] 面板内 Material 按钮/开关统一为防误触锁屏按钮同款蓝色
+            primary = PanelBlueBorder,
+            onPrimary = Color(0xFF0B2440),
+            primaryContainer = PanelBlueStart,
+            onPrimaryContainer = Color.White,
             surface = Color(0xFF141A1A),
             onSurface = Color.White,
             surfaceVariant = Color(0xFF2B3434),

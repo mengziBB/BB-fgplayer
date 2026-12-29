@@ -127,9 +127,13 @@ object MpvController {
     @Volatile private var statsRunning = false
     private var statsLogTicks = 0
     private var lsfgRestartRunnable: Runnable? = null
+    private var pendingVideoW = 0
+    private var pendingVideoH = 0
+    private var pendingVideoRotation = 0
     private val lsfgNativeLock = Any()
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val videoParamsCommitRunnable = Runnable { commitPendingVideoParams() }
     private val restoreSmoothing = Runnable {
         if (initialized && fgEnabled && !_state.value.paused) {
             smoothingSuspended = false
@@ -371,17 +375,71 @@ object MpvController {
             updateSurfaceSize(width, height)
             return
         }
+        val newW = max(width, 1)
+        val newH = max(height, 1)
+        // [2026-12-29 旋转黑屏修复] 旋转时若 Surface 对象被替换但 FXFG 正在运行、捕获尺寸未变，
+        // 只做输出 Swapchain 热重绑，不销毁 FXFG 流、不切回 attachDirect、不重置 attemptKey。
+        if (surfaceChanged && lsfgActive && surface.isValid) {
+            displayWidth = newW
+            displayHeight = newH
+            val (capW, capH) = captureSize()
+            if (capW == lsfgWidth && capH == lsfgHeight) {
+                if (hotRebindOutputSurface(surface, newW, newH, sameSurface = false, capW = capW, capH = capH)) {
+                    return
+                }
+            }
+            DiagLog.log(
+                "surface",
+                "hotRebind=false sameSurface=false display=${newW}x$newH capture=${capW}x$capH " +
+                    "running=${lsfgWidth}x$lsfgHeight valid=${surface.isValid} — fallback restart",
+            )
+        }
         // Geometry comes from the aspect-controlled Compose container and is
         // already in display orientation. Do NOT transpose it again here: a
         // portrait video fitted inside a landscape screen is legitimately
         // taller than wide, and normalizing by configuration would stretch it.
-        displayWidth = max(width, 1)
-        displayHeight = max(height, 1)
+        displayWidth = newW
+        displayHeight = newH
         // A new Surface object must never reuse the previous FXFG output
-        // binding: the old ANativeWindow may already be detached, which shows
-        // up as a frozen/black picture after an orientation change.
+        // binding for a full restart path.
         if (surfaceChanged) lsfgAttemptKey = ""
         applyFrameGenOutput(force = true)
+    }
+
+    /** [2026-12-29 旋转黑屏修复] 仅调用原生 setOutputSurface 热更新输出 swapchain，保留 FXFG 流与捕获线程。 */
+    private fun hotRebindOutputSurface(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        sameSurface: Boolean,
+        capW: Int,
+        capH: Int,
+    ): Boolean {
+        if (!surface.isValid) return false
+        return runCatching {
+            LsfgFramegen.setOutputSurface(surface, width, height)
+            val periodNs = if (deviceRefreshRate > 1.0) {
+                (1_000_000_000.0 / deviceRefreshRate).roundToLong()
+            } else {
+                0L
+            }
+            LsfgFramegen.setVsyncPeriodNs(periodNs)
+            applySurfaceFrameRate(if (fgEnabled) deviceRefreshRate else 0.0)
+            lsfgAttemptKey = framegenKey(lsfgMultiplier.coerceAtLeast(2), lsfgWidth, lsfgHeight)
+            DiagLog.log(
+                "surface",
+                "hotRebind=true sameSurface=$sameSurface display=${width}x$height capture=${capW}x$capH " +
+                    "vsyncNs=$periodNs key=$lsfgAttemptKey",
+            )
+            true
+        }.getOrElse { e ->
+            DiagLog.log(
+                "surface",
+                "hotRebind=false sameSurface=$sameSurface display=${width}x$height capture=${capW}x$capH " +
+                    "err=${e.message}",
+            )
+            false
+        }
     }
 
     /**
@@ -402,29 +460,57 @@ object MpvController {
         // current display orientation. Never transpose them by screen
         // orientation: "fit"/"fill" for a portrait video inside a landscape
         // screen intentionally produces a portrait-shaped Surface.
-        val sizeChanged = width != displayWidth || height != displayHeight
-        displayWidth = width
-        displayHeight = height
-        if (lsfgActive || lsfgStarting) {
-            // A delayed orientation callback often arrives after
-            // surfaceChanged already restarted FXFG at the same size.
-            // Restarting again would cancel the in-flight native init and
-            // leave the output frozen/black, so ignore the duplicate.
+        val oldW = displayWidth
+        val oldH = displayHeight
+        val sizeChanged = width != oldW || height != oldH
+
+        // [2026-12-29 旋转黑屏修复] 正在启动中只更新尺寸，跳过重复重启
+        if (lsfgStarting) {
+            if (sizeChanged) {
+                displayWidth = width
+                displayHeight = height
+                DiagLog.log(
+                    "surface",
+                    "hotRebind=false lsfgStarting resize display=${oldW}x$oldH->${width}x$height " +
+                        "capture=${lsfgWidth}x$lsfgHeight (skip restart)",
+                )
+            }
+            return
+        }
+
+        // [2026-12-29 旋转黑屏修复] FXFG 已运行：显示尺寸变化但捕获尺寸未变时只热更新输出 swapchain，
+        // 绝不 stopLsfgInternal / scheduleLsfgRestart / attachDirect。
+        if (lsfgActive) {
             if (!sizeChanged) {
                 DiagLog.log("surface", "skip duplicate FXFG resize (same size)")
                 return
             }
-            DiagLog.log("surface", "lsfg resize display=${width}x$height")
+            displayWidth = width
+            displayHeight = height
             deviceRefreshRate = readRefreshRate()
             lastSurfaceFrameRate = -1.0
+            val surface = displaySurface
+            val (capW, capH) = captureSize()
+            val captureUnchanged = capW == lsfgWidth && capH == lsfgHeight
+            if (surface != null && surface.isValid && captureUnchanged) {
+                if (hotRebindOutputSurface(surface, width, height, sameSurface = true, capW = capW, capH = capH)) {
+                    return
+                }
+            }
+            DiagLog.log(
+                "surface",
+                "hotRebind=false sameSurface=true display=${oldW}x$oldH->${width}x$height " +
+                    "capture=${capW}x$capH running=${lsfgWidth}x$lsfgHeight " +
+                    "surfaceValid=${surface?.isValid} — schedule restart",
+            )
             applySurfaceFrameRate(if (fgEnabled) deviceRefreshRate else 0.0)
-            // Let the SurfaceView settle before stopping FXFG and switching
-            // mpv's VO. Restarting inside surfaceChanged rotated the display
-            // Surface while mpv was recreating its EGL surface, which failed
-            // with "Could not create EGL surface!" and left video black.
-            scheduleLsfgRestart()
+            // 仅捕获尺寸真的变化（或 surface 无效/热重绑失败）时才重建，缩短延迟到 150ms
+            scheduleLsfgRestart(delayMs = 150L)
             return
         }
+
+        displayWidth = width
+        displayHeight = height
         if (!surfaceAttached) return
         if (width == lastSurfaceWidth && height == lastSurfaceHeight) return
         lastSurfaceWidth = width
@@ -779,19 +865,37 @@ object MpvController {
         if (_state.value.videoWidth <= 0 || _state.value.videoHeight <= 0) {
             // Audio-only or dimensions not known yet: stay on the direct path
             // until video params arrive, then applyFrameGenOutput() is retried.
-            lsfgAttemptKey = ""
-            stopLsfgInternal(detachMpv = false)
-            attachDirect()
-            cleanupCapture()
-            applySmoothing(false, force = true)
-            _state.update {
-                it.copy(
-                    lsfgActive = false,
-                    lsfgStarting = false,
-                    lsfgAutoPassthrough = false,
-                    lsfgMultiplier = 0,
-                    lsfgError = null,
-                )
+            // [2026-12-29 起播闪烁修复] 参数不完整阶段不要每次回调都重复
+            // stopLsfgInternal() + attachDirect()；只在 FXFG 正在运行/启动中，
+            // 或首次尚未挂载直出 Surface 时处理一次。
+            if (lsfgActive || lsfgStarting) {
+                lsfgAttemptKey = ""
+                stopLsfgInternal(detachMpv = false)
+                attachDirect()
+                cleanupCapture()
+                applySmoothing(false, force = true)
+                _state.update {
+                    it.copy(
+                        lsfgActive = false,
+                        lsfgStarting = false,
+                        lsfgAutoPassthrough = false,
+                        lsfgMultiplier = 0,
+                        lsfgError = null,
+                    )
+                }
+            } else if (!surfaceAttached) {
+                lsfgAttemptKey = ""
+                attachDirect()
+                applySmoothing(false, force = true)
+                _state.update {
+                    it.copy(
+                        lsfgActive = false,
+                        lsfgStarting = false,
+                        lsfgAutoPassthrough = false,
+                        lsfgMultiplier = 0,
+                        lsfgError = null,
+                    )
+                }
             }
             return
         }
@@ -1318,9 +1422,9 @@ object MpvController {
                 eof = false,
                 containerFps = 0.0,
                 estimatedFps = 0.0,
-                videoWidth = 0,
-                videoHeight = 0,
-                videoRotation = 0,
+                // [2026-12-29 起播闪烁修复] 不再清零 videoWidth/videoHeight/videoRotation：
+                // 保留上一有效几何作为过渡，避免 aspectControlledFrame 瞬间退回 screenAspect 比例；
+                // 新视频的 w/h/rotate 会经 60ms 防抖一次性原子提交并覆盖。
                 lsfgAutoPassthrough = false,
                 lsfgInputFps = 0.0,
                 lsfgGeneratedFps = 0.0,
@@ -1328,6 +1432,11 @@ object MpvController {
                 lsfgError = null,
             )
         }
+        // 以当前有效几何作为 pending 初始值，等待新视频参数到来后覆盖
+        pendingVideoW = _state.value.videoWidth
+        pendingVideoH = _state.value.videoHeight
+        pendingVideoRotation = _state.value.videoRotation
+        mainHandler.removeCallbacks(videoParamsCommitRunnable)
         runCatching { mpvCore.command(arrayOf("loadfile", playableUrl(url), "replace")) }
             .onFailure {
                 DiagLog.log("load", "loadfile 失败: ${it.message}")
@@ -1835,6 +1944,8 @@ object MpvController {
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                 DiagLog.log("event", "FILE_LOADED")
                 _state.update { it.copy(ready = true, playing = true, error = null) }
+                // [2026-12-29] 同步读取一次视频几何，配合防抖原子提交
+                syncVideoParamsFromMpv()
                 refreshTracks()
                 refreshChapters()
                 addPendingSubtitles()
@@ -1865,6 +1976,7 @@ object MpvController {
             }
             MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> {
                 DiagLog.log("event", "VIDEO_RECONFIG")
+                syncVideoParamsFromMpv()
                 refreshTracks()
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
@@ -2005,22 +2117,70 @@ object MpvController {
                 _state.update { it.copy(subFontSize = v.toDouble()) }
             }
             "glsl-shaders" -> (value as? String)?.let { v -> _state.update { it.copy(shaders = v) } }
+            // [2026-12-29 起播闪烁修复] w/h/rotate 不再各自立即 update _state；先写入 pending，
+            // 60ms 防抖后仅当 w>0 && h>0 时一次性原子提交并只触发一次 applyFrameGenOutput。
             "video-params/w" -> (value as? Long)?.let { v ->
-                _state.update { it.copy(videoWidth = v.toInt()) }
-                if (fgEnabled) applyFrameGenOutput(force = false)
+                pendingVideoW = v.toInt()
+                scheduleVideoParamsCommit()
             }
             "video-params/h" -> (value as? Long)?.let { v ->
-                _state.update { it.copy(videoHeight = v.toInt()) }
-                if (fgEnabled) applyFrameGenOutput(force = false)
+                pendingVideoH = v.toInt()
+                scheduleVideoParamsCommit()
             }
             "video-params/rotate" -> (value as? Long)?.let { v ->
-                _state.update { it.copy(videoRotation = v.toInt()) }
-                if (fgEnabled) applyFrameGenOutput(force = false)
+                pendingVideoRotation = v.toInt()
+                scheduleVideoParamsCommit()
             }
             "chapter" -> (value as? Long)?.let { v ->
                 _state.update { it.copy(currentChapter = v.toInt()) }
             }
             else -> Unit
+        }
+    }
+
+    private fun normalizeVideoRotation(raw: Int): Int {
+        val m = ((raw % 360) + 360) % 360
+        return when (m) {
+            90, 180, 270 -> m
+            else -> 0
+        }
+    }
+
+    private fun scheduleVideoParamsCommit() {
+        mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        mainHandler.postDelayed(videoParamsCommitRunnable, 60L)
+    }
+
+    /** [2026-12-29] 仅当 w>0 && h>0 时原子提交视频几何，并只调用一次 applyFrameGenOutput。 */
+    private fun commitPendingVideoParams() {
+        mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        val w = pendingVideoW
+        val h = pendingVideoH
+        if (w <= 0 || h <= 0) return
+        val rot = normalizeVideoRotation(pendingVideoRotation)
+        val cur = _state.value
+        if (cur.videoWidth == w && cur.videoHeight == h && cur.videoRotation == rot) return
+        DiagLog.log(
+            "video-geom",
+            "commit ${cur.videoWidth}x${cur.videoHeight}@${cur.videoRotation} -> ${w}x${h}@${rot}",
+        )
+        _state.update { it.copy(videoWidth = w, videoHeight = h, videoRotation = rot) }
+        if (fgEnabled) applyFrameGenOutput(force = false)
+    }
+
+    /** 在 FILE_LOADED / VIDEO_RECONFIG 时同步读取一次视频几何，再走同一防抖/原子提交。 */
+    private fun syncVideoParamsFromMpv() {
+        val w = propInt("video-params/w") ?: 0
+        val h = propInt("video-params/h") ?: 0
+        val rot = propInt("video-params/rotate") ?: 0
+        if (w > 0) pendingVideoW = w
+        if (h > 0) pendingVideoH = h
+        pendingVideoRotation = rot
+        if (pendingVideoW > 0 && pendingVideoH > 0) {
+            mainHandler.removeCallbacks(videoParamsCommitRunnable)
+            commitPendingVideoParams()
+        } else {
+            scheduleVideoParamsCommit()
         }
     }
 
