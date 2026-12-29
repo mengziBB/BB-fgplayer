@@ -2309,24 +2309,30 @@ private fun PlayerControls(
                 Spacer(Modifier.height(6.dp))
                 // [2026-12-28 P1] 进度条缩短并居中，避免横跨整屏
                 SeekBarRow(state = state, onSeek = { onSeek(it) })
-                // [2026-12-28 P1] 主控行：居中大号播放/暂停 + 放大上一集/下一集
-                PrimaryPlaybackRow(
-                    paused = state.paused,
-                    hasPrevious = hasPrevious,
-                    hasNext = hasNext,
-                    onPrevious = onPrevious,
-                    onNext = onNext,
-                    onTogglePause = onTogglePause,
-                    compact = layout.isShortHeight,
-                )
+                // [2026-12-29] 主控三键已移至屏幕正中间；底部仅保留快捷操作栏 + 进度条，
+                // 整体自然下沉贴近屏幕底部（不再被主控行顶住）。
             }
         }
 
+        // [2026-12-29] 播放 / 上一集 / 下一集移到屏幕正中间：更大尺寸、更宽间距
+        PrimaryPlaybackRow(
+            paused = state.paused,
+            hasPrevious = hasPrevious,
+            hasNext = hasNext,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onTogglePause = onTogglePause,
+            compact = compactControls,
+            modifier = Modifier.align(Alignment.Center),
+        )
+
         // [2026-12-29] 防误触锁屏独立到屏幕右侧正中间：放大并提高辨识度（蓝底高亮描边 + 白色图标/粗体文字）
+        // 手机竖屏（compactWidth）时中央三键较宽，锁屏按钮略向下偏移避免与“下一集”重叠；平板/横屏保持正右侧居中
         val lockShape = RoundedCornerShape(24.dp)
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
+                .offset(y = if (layout.isCompactWidth) 92.dp else 0.dp)
                 .padding(end = if (compactControls) 12.dp else 18.dp)
                 .size(if (compactControls) 76.dp else 84.dp)
                 .clip(lockShape)
@@ -2412,8 +2418,8 @@ private fun CircleIconButton(
 }
 
 /**
- * [2026-12-28 P1] 独立居中的大号主控行：播放/暂停 68dp 圆形按钮，
- * 上一集/下一集 52dp，间距 32dp，不再和倍速/播放模式/锁屏等小按钮挤在一排。
+ * [2026-12-29] 屏幕正中间的主控三键：播放/暂停与上一集/下一集整体放大、间距加宽。
+ * 紧凑屏（手机竖屏/横屏）主控 90dp / 两侧 64dp / 间距 42dp；平板主控 104dp / 两侧 76dp / 间距 60dp。
  */
 @Composable
 private fun PrimaryPlaybackRow(
@@ -2424,15 +2430,15 @@ private fun PrimaryPlaybackRow(
     onNext: () -> Unit,
     onTogglePause: () -> Unit,
     compact: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
-    // [2026-12-29 手机适配] 手机横屏等低高度场景主控 68→56dp、上/下一集 52→44dp；平板保持原尺寸
-    val mainSize = if (compact) 56.dp else 68.dp
-    val sideSize = if (compact) 44.dp else 52.dp
-    val gap = if (compact) 24.dp else 32.dp
-    val mainIcon = if (compact) 34.dp else 40.dp
-    val sideIcon = if (compact) 26.dp else 30.dp
+    val mainSize = if (compact) 90.dp else 104.dp
+    val sideSize = if (compact) 64.dp else 76.dp
+    val gap = if (compact) 42.dp else 60.dp
+    val mainIcon = if (compact) 44.dp else 52.dp
+    val sideIcon = if (compact) 30.dp else 36.dp
     Row(
-        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
+        modifier = modifier,
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2440,7 +2446,7 @@ private fun PrimaryPlaybackRow(
             Modifier
                 .size(sideSize)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.38f))
+                .background(Color.Black.copy(alpha = 0.42f))
                 .clickable(enabled = hasPrevious, onClick = onPrevious),
             contentAlignment = Alignment.Center,
         ) {
@@ -2456,7 +2462,7 @@ private fun PrimaryPlaybackRow(
             Modifier
                 .size(mainSize)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.48f))
+                .background(Color.Black.copy(alpha = 0.54f))
                 .clickable(onClick = onTogglePause),
             contentAlignment = Alignment.Center,
         ) {
@@ -2472,7 +2478,7 @@ private fun PrimaryPlaybackRow(
             Modifier
                 .size(sideSize)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.38f))
+                .background(Color.Black.copy(alpha = 0.42f))
                 .clickable(enabled = hasNext, onClick = onNext),
             contentAlignment = Alignment.Center,
         ) {
