@@ -2259,6 +2259,14 @@ private fun PlayerControls(
                             onClick = { onOpenSheet(PlayerSheet.Speed) },
                             compact = compactControls,
                         )
+                        // [2026-12-29] 本轮第 1 次修改：播放列表入口前移到播放模式之前
+                        // [T06] 播放列表入口
+                        PlayerActionChip(
+                            text = "播放列表",
+                            icon = Icons.Filled.QueueMusic,
+                            onClick = { onOpenSheet(PlayerSheet.Playlist) },
+                            compact = compactControls,
+                        )
                         // [2026-12-28] 播放模式改为弹出选项面板，不再循环切换
                         PlayerActionChip(
                             text = playbackMode.label,
@@ -2266,7 +2274,7 @@ private fun PlayerControls(
                             onClick = onOpenPlaybackMode,
                             compact = compactControls,
                         )
-                        // [2026-12-29] 旋转固定为第三位
+                        // 旋转入口
                         PlayerActionChip(
                             text = "旋转",
                             icon = Icons.Filled.ScreenRotation,
@@ -2290,13 +2298,6 @@ private fun PlayerControls(
                                 compact = compactControls,
                             )
                         }
-                        // [T06] 播放列表入口
-                        PlayerActionChip(
-                            text = "播放列表",
-                            icon = Icons.Filled.QueueMusic,
-                            onClick = { onOpenSheet(PlayerSheet.Playlist) },
-                            compact = compactControls,
-                        )
                         PlayerActionChip(
                             text = "字幕",
                             icon = Icons.Filled.Subtitles,
