@@ -6,7 +6,7 @@
 >
 > 汇报约定：每次回复的汇报结果同时生成 Markdown 文档保存到桌面（`C:\Users\26951\Desktop\`）。
 >
-> 上次发布基线：`v1.2.5` 起播闪烁加修（`versionCode 16`，tag `v1.2.5` 指向包含本次文档整理的最终提交）；上一轮 `v1.2.4` 基线为 `4a43dd0`（`release: BB-fgplayer v1.2.4 紧急加修 (versionCode 15)`），此前记录已整理进 `README.md` 与 `v1.2.4` Release 说明。
+> 上次发布基线：`e24d12a`（`release: BB-fgplayer v1.2.5 起播闪烁加修 (versionCode 16)`，tag `v1.2.5` 指向包含本次文档整理的最终提交）；上一轮 `v1.2.4` 基线为 `4a43dd0`（`release: BB-fgplayer v1.2.4 紧急加修 (versionCode 15)`），此前记录已整理进 `README.md` 与 `v1.2.4` Release 说明。
 
 当前**暂无未发布修改**；后续每次修改请在下方按序号追加记录（第 1 次、第 2 次……），发布时再统一整理并重置基线。
 
