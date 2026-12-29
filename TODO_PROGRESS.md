@@ -1,6 +1,6 @@
 # BB-fgplayer 功能扩展 TODO 进度
 
-> 工作区：`BB-fgplayer`（BB-fgplayer v1.2.1 / `com.bbfg.player`）
+> 工作区：`BB-fgplayer`（BB-fgplayer v1.2.2 / `com.bbfg.player`）
 > 规则：每完成 1 个小任务立即更新本文件；文本统一 UTF-8（无 BOM）。
 
 - [x] T01 修复播放页侧边面板黑底黑字（PlayerSidePanel + Speed/Subtitle/Audio/More/TrackRow/InfoLine 白字）
@@ -182,3 +182,15 @@
   - 备注：`SettingsScreen` 文案更新为「实时信息胶囊（帧率 / 电量 / 时间）」并说明统一开关与三者同显、关闭全隐；位置标题改为「显示位置（帧率 / 电量 / 时间统一调整）」；`MoreSheet` 对应开关文案同步为「实时信息胶囊（帧率/电量/时间）」。
 - [x] 验证与构建（统一胶囊）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,277,098 字节（72.74 MB），SHA-256 `10A53DDB7ECD5E6E21334B92DF0A704AEC02A030724328B58245A195EEB6261B`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a_20261229.apk` 并清理工作区 APK。
+
+## 2026-12-29 发布：v1.2.2（versionCode 13）
+
+- [x] 版本号与文档更新
+  - 备注：`app/build.gradle.kts` 升至 `versionName = 1.2.2`、`versionCode = 13`；`README.md` 更新为 v1.2.2 摘要与下载指引（`BB-fgplayer_1.2.2_vc13_debug_arm64-v8a.apk`），涵盖锁屏锁定方向、起播先隐藏 UI、实时信息胶囊（帧率/电量/24h 时间）统一开关与位置、无伪影（mpv 原生插值）档位，同时保留 v1.2.1 起累计特性说明。
+- [x] 构建与签名校验
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK 76,277,102 字节（72.74 MB），SHA-256 `689874F4079F68741EC45DD568C67B9AA569387262F0CA803AA9FE433F765B7C`；`apksigner` 确认与 v1.2.1/v1.2.0 使用同一证书（SHA-256 `0da9553ea7082954aaa4d4d1c398f1457537fdd6f8920a98d8e555140ab11360`），可覆盖安装并支持应用内更新。
+- [x] GitHub 推送、标签与 Release
+  - 备注：分支 `fix/imagereader-rgbx-compat-20261224` 推送至 `7748285`；附注标签 `v1.2.2` 指向 `7748285`；Release `BB-fgplayer v1.2.2` 已发布：https://github.com/mengziBB/BB-fgplayer/releases/tag/v1.2.2
+  - 备注：附件 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a.apk`，76,277,102 字节，GitHub digest `sha256:689874f4079f68741ec45dd568c67b9aa569387262f0ca803aa9fe433f765b7c`，与本地 APK 一致；桌面保留 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a.apk`。
+- [x] 发布后校验
+  - 备注：`gh api releases/latest` 确认最新 Release 为 `v1.2.2`；网页回退实测 `expanded_assets/v1.2.2` 返回 APK 下载链接与相同 `sha256:689874...` 摘要，`releases.atom` 已包含 v1.2.2 条目，v1.2.1 客户端应用内更新可发现 `1.2.2 > 1.2.1` 并提示升级；工作区 APK 已清理。
