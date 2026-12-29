@@ -2322,15 +2322,20 @@ private fun PlayerControls(
             }
         }
 
-        // [2026-12-29] 防误触锁屏独立到屏幕右侧正中间：半透明低对比、比原快捷 Chip 略大
+        // [2026-12-29] 防误触锁屏独立到屏幕右侧正中间：放大并提高辨识度（蓝底高亮描边 + 白色图标/粗体文字）
+        val lockShape = RoundedCornerShape(24.dp)
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = if (compactControls) 10.dp else 16.dp)
-                .size(if (compactControls) 56.dp else 60.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color.Black.copy(alpha = 0.28f))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                .padding(end = if (compactControls) 12.dp else 18.dp)
+                .size(if (compactControls) 76.dp else 84.dp)
+                .clip(lockShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF1E6FA8), Color(0xFF123F68)),
+                    ),
+                )
+                .border(1.5.dp, Color(0xFF8FD6FF), lockShape)
                 .clickable(onClick = onToggleLock),
             contentAlignment = Alignment.Center,
         ) {
@@ -2338,15 +2343,16 @@ private fun PlayerControls(
                 Icon(
                     Icons.Filled.Lock,
                     contentDescription = "防误触锁屏",
-                    tint = Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier.size(20.dp),
+                    tint = Color.White,
+                    modifier = Modifier.size(if (compactControls) 32.dp else 34.dp),
                 )
-                Spacer(Modifier.size(2.dp))
+                Spacer(Modifier.size(4.dp))
                 Text(
                     "防误触锁屏",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 9.sp,
-                    lineHeight = 10.sp,
+                    color = Color.White,
+                    fontSize = if (compactControls) 11.sp else 12.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
             }
