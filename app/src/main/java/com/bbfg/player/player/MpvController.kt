@@ -134,6 +134,8 @@ object MpvController {
     private var awaitingFirstGeometry = false
     private var awaitingSurfaceLayout = false
     private var autoResumeAfterGeometry = false
+    // [2026-12-29 起播闪烁第三次修复] 开启 FXFG 时额外等待其就绪/回退直出，避免先露 mpv 直出帧再闪黑切换
+    private var awaitingLsfgReady = false
     private var loadGeneration = 0
     private var firstFrameGateTimeoutRunnable: Runnable? = null
     // 只有新文件触发 FILE_LOADED / VIDEO_RECONFIG 后的几何才允许解除门控，避免旧 pending 误放行
@@ -861,6 +863,8 @@ object MpvController {
                     lsfgError = null,
                 )
             }
+            // [2026-12-29 起播闪烁第三次修复] 用户在门控等待期间关闭插帧：解除 FXFG 等待
+            clearAwaitingLsfgReady("fg-disabled")
             return
         }
         if (!LsfgFramegen.isAvailable || Build.VERSION.SDK_INT < 28) {
@@ -883,6 +887,8 @@ object MpvController {
                     lsfgError = reason,
                 )
             }
+            // [2026-12-29 起播闪烁第三次修复] FXFG 不可用回退直出：解除 FXFG 等待
+            clearAwaitingLsfgReady("lsfg-unavailable")
             return
         }
         if (_state.value.videoWidth <= 0 || _state.value.videoHeight <= 0) {
@@ -941,6 +947,8 @@ object MpvController {
                     lsfgError = null,
                 )
             }
+            // [2026-12-29 起播闪烁第三次修复] 自动直通（multiplier < 2）：解除 FXFG 等待
+            clearAwaitingLsfgReady("lsfg-passthrough")
             return
         }
         val (captureW, captureH) = captureSize()
@@ -1249,6 +1257,8 @@ object MpvController {
                 lsfgError = null,
             )
         }
+        // [2026-12-29 起播闪烁第三次修复] FXFG 已接管输出（lsfgActive=true），解除 FXFG 等待
+        clearAwaitingLsfgReady("lsfg-active")
         val activeConfig = activeFgConfig()
         val activeVideo = _state.value
         DiagLog.log(
@@ -1293,6 +1303,8 @@ object MpvController {
             )
         }
         DiagLog.log("lsfg", message)
+        // [2026-12-29 起播闪烁第三次修复] FXFG 启动失败已回退直出：解除 FXFG 等待
+        clearAwaitingLsfgReady("lsfg-failed")
     }
 
     private fun logMpvGeometry(stage: String) {
@@ -1419,13 +1431,16 @@ object MpvController {
         pendingLsfgCommit = null
         pendingStartPosition = startPosition.coerceAtLeast(0.0)
         // [2026-12-29 起播闪烁第二次修复] 起播几何门控：新文件 geometry + SurfaceView 布局都就绪前不推进播放
+        // [2026-12-29 起播闪烁第三次修复] 开启 FXFG 时还需等 FXFG 接管输出/直通/回退，避免先露 mpv 直出帧再闪黑
         loadGeneration++
         cancelFirstFrameGateTimeout()
         mainHandler.removeCallbacks(videoParamsCommitRunnable)
         awaitingFirstGeometry = true
         awaitingSurfaceLayout = true
+        awaitingLsfgReady = fgEnabled
         autoResumeAfterGeometry = true
         geometrySyncSeenForLoad = false
+        lsfgAttemptKey = ""
         DiagLog.log(
             "load",
             "gen=$loadGeneration title=$title url=${safeUrl(url)} headers=${headers.keys.joinToString(",")} subs=${subtitles.size}",
@@ -1473,6 +1488,27 @@ object MpvController {
         pendingVideoRotation = 0
         // loadfile 前将 mpv 置为暂停，直到几何门控放行（maybeReleaseFirstFrameGate）再恢复播放
         runCatching { mpvCore.setPropertyBoolean("pause", true) }
+        // [2026-12-29 起播闪烁第三次修复] 旧 FXFG 若仍在运行/启动中，立刻停止其向显示 Surface 推送旧比例帧，
+        // 并切回直出让新文件重新初始化；lsfgAttemptKey 已清空，几何提交后会重新启动 FXFG。
+        if (lsfgActive || lsfgStarting) {
+            DiagLog.log(
+                "first-frame-gate",
+                "stop-old-lsfg gen=$loadGeneration active=$lsfgActive starting=$lsfgStarting",
+            )
+            stopLsfgInternal(detachMpv = false)
+            attachDirect()
+            cleanupCapture()
+            applySmoothing(false, force = true)
+            _state.update {
+                it.copy(
+                    lsfgActive = false,
+                    lsfgStarting = false,
+                    lsfgAutoPassthrough = false,
+                    lsfgMultiplier = 0,
+                    lsfgError = null,
+                )
+            }
+        }
         runCatching { mpvCore.command(arrayOf("loadfile", playableUrl(url), "replace")) }
             .onFailure {
                 DiagLog.log("load", "loadfile 失败: ${it.message}")
@@ -1491,6 +1527,7 @@ object MpvController {
         loadGeneration++
         awaitingFirstGeometry = false
         awaitingSurfaceLayout = false
+        awaitingLsfgReady = false
         autoResumeAfterGeometry = false
         geometrySyncSeenForLoad = false
         pendingVideoW = 0
@@ -1525,6 +1562,7 @@ object MpvController {
         loadGeneration++
         awaitingFirstGeometry = false
         awaitingSurfaceLayout = false
+        awaitingLsfgReady = false
         autoResumeAfterGeometry = false
         geometrySyncSeenForLoad = false
         pendingVideoW = 0
@@ -2245,12 +2283,28 @@ object MpvController {
                 "first-frame-gate",
                 "geom-commit gen=$loadGeneration ${w}x${h}@${rot} changed=$changed",
             )
+            // [2026-12-29 起播闪烁第三次修复] 旧 FXFG 已在 load() 停止：即使新视频几何与上一部相同
+            // （changed=false 未触发上面的启动），也要按新文件重新发起 FXFG 启动/直通/回退判定。
+            if (fgEnabled && awaitingLsfgReady && !lsfgActive && !lsfgStarting) {
+                applyFrameGenOutput(force = false)
+            }
             maybeCompleteSurfaceLayout(displayWidth, displayHeight)
             maybeReleaseFirstFrameGate("geom-commit")
         }
     }
 
     // ---------------- [2026-12-29 起播闪烁第二次修复] 起播几何门控 ----------------
+
+    /** [2026-12-29 起播闪烁第三次修复] FXFG 已就绪（或直通/回退/用户关闭），解除 FXFG 等待并尝试放行。 */
+    private fun clearAwaitingLsfgReady(reason: String) {
+        if (!awaitingLsfgReady) return
+        awaitingLsfgReady = false
+        DiagLog.log(
+            "first-frame-gate",
+            "lsfg-ready gen=$loadGeneration reason=$reason fg=$fgEnabled lsfgActive=$lsfgActive",
+        )
+        maybeReleaseFirstFrameGate(reason)
+    }
 
     private fun cancelFirstFrameGateTimeout() {
         firstFrameGateTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -2262,17 +2316,22 @@ object MpvController {
         val runnable = Runnable {
             if (generation != loadGeneration) return@Runnable
             firstFrameGateTimeoutRunnable = null
-            if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout) return@Runnable
+            if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout && !awaitingLsfgReady) {
+                return@Runnable
+            }
             DiagLog.log(
                 "first-frame-gate",
-                "timeout gen=$generation geometryDone=${!awaitingFirstGeometry} layoutDone=${!awaitingSurfaceLayout} forceRelease=true",
+                "timeout gen=$generation geometryDone=${!awaitingFirstGeometry} layoutDone=${!awaitingSurfaceLayout} " +
+                    "lsfgDone=${!awaitingLsfgReady} forceRelease=true",
             )
             awaitingFirstGeometry = false
             awaitingSurfaceLayout = false
+            awaitingLsfgReady = false
             maybeReleaseFirstFrameGate("timeout", force = true)
         }
         firstFrameGateTimeoutRunnable = runnable
-        mainHandler.postDelayed(runnable, 800L)
+        // [2026-12-29 起播闪烁第三次修复] 800ms -> 1800ms：覆盖 FXFG 冷启动与输出切换耗时
+        mainHandler.postDelayed(runnable, 1800L)
     }
 
     private fun gateTargetAspect(): Float? {
@@ -2316,10 +2375,12 @@ object MpvController {
         maybeReleaseFirstFrameGate("surface-ready")
     }
 
-    /** 仅当几何与布局均就绪（或超时强制放行）时撤除黑幕并恢复播放。 */
+    /** 仅当几何、布局与 FXFG（若开启）均就绪（或超时强制放行）时撤除黑幕并恢复播放。 */
     private fun maybeReleaseFirstFrameGate(reason: String, force: Boolean = false) {
-        if (!force && (awaitingFirstGeometry || awaitingSurfaceLayout)) return
-        if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout) return
+        if (!force && (awaitingFirstGeometry || awaitingSurfaceLayout || awaitingLsfgReady)) return
+        if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout && !awaitingLsfgReady) {
+            return
+        }
         cancelFirstFrameGateTimeout()
         val resume = autoResumeAfterGeometry
         autoResumeAfterGeometry = false
@@ -2333,7 +2394,8 @@ object MpvController {
         }
         DiagLog.log(
             "first-frame-gate",
-            "release gen=$loadGeneration reason=$reason force=$force autoResume=$resume",
+            "release gen=$loadGeneration reason=$reason fg=$fgEnabled lsfgActive=$lsfgActive " +
+                "force=$force autoResume=$resume",
         )
     }
 
