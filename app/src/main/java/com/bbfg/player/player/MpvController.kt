@@ -1453,6 +1453,10 @@ object MpvController {
         DiagLog.log("player", "stop")
         mainHandler.removeCallbacks(restoreSmoothing)
         mainHandler.removeCallbacks(containerFpsCheck)
+        mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        pendingVideoW = 0
+        pendingVideoH = 0
+        pendingVideoRotation = 0
         smoothingSuspended = false
         lastSmoothingKey = ""
         runCatching { mpvCore.command(arrayOf("stop")) }
@@ -1477,6 +1481,10 @@ object MpvController {
         DiagLog.log("player", "重载 mpv 内核")
         mainHandler.removeCallbacks(restoreSmoothing)
         mainHandler.removeCallbacks(containerFpsCheck)
+        mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        pendingVideoW = 0
+        pendingVideoH = 0
+        pendingVideoRotation = 0
         smoothingSuspended = false
         lastSmoothingKey = ""
         stopLsfgInternal()
