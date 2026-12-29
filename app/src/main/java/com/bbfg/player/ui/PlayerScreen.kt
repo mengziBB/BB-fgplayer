@@ -1379,9 +1379,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             )
         }
 
-        // [2026-12-29 S3] 右上角：帧率胶囊 + 电量胶囊 + 24 小时制时间，并排放置
-        val showFpsBadge = fpsOverlayEnabled && state.playing
-        if (showFpsBadge || !pipActive) {
+        // [2026-12-29] 帧率、电量、24 小时制时间统一由「实时信息胶囊」开关与位置控制：
+        // 关闭时三者一起隐藏；开启后作为一个 Row 整体对齐到所选位置。
+        if (fpsOverlayEnabled && (state.playing || !pipActive)) {
             val isTop = fpsOverlayPosition.startsWith("top_")
             val isBottom = fpsOverlayPosition.startsWith("bottom_")
             Row(
@@ -1395,7 +1395,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showFpsBadge) {
+                if (state.playing) {
                     FpsBadge(base = lsfgBaseFps, delivered = presentFps)
                 }
                 if (!pipActive) {
@@ -2972,7 +2972,7 @@ private fun MoreSheet(
         )
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("实时帧率胶囊", modifier = Modifier.weight(1f), color = Color.White)
+            Text("实时信息胶囊（帧率/电量/时间）", modifier = Modifier.weight(1f), color = Color.White)
             Switch(
                 checked = fpsOverlayEnabled,
                 onCheckedChange = onFpsOverlayToggle,

@@ -470,9 +470,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("实时帧率胶囊", fontWeight = FontWeight.Medium)
+                            Text("实时信息胶囊（帧率 / 电量 / 时间）", fontWeight = FontWeight.Medium)
                             Text(
-                                "播放时显示 源帧率→实际帧率，检测插帧是否生效",
+                                "统一开关：同时显示源帧率→实际帧率（播放中）、电量与 24 小时制时间；关闭后三者一起隐藏",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -483,7 +483,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("显示位置", fontWeight = FontWeight.Medium)
+                    Text("显示位置（帧率 / 电量 / 时间统一调整）", fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(6.dp))
                     val positions = listOf(
                         listOf(
@@ -512,7 +512,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "示例：25→100 表示真实输入 25fps、FXFG 实际呈现 100fps；" +
-                            "绿色表示输出高于输入，橙色表示呈现低于输入。",
+                            "绿色表示输出高于输入，橙色表示呈现低于输入。电量与时间与帧率同排显示、同开关控制。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

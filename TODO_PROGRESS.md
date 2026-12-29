@@ -174,3 +174,11 @@
   - FXRT_RESET_BEFORE 检查结论：`app/src/main/cpp/fxfg_jni.cpp` 的 `pushFrame` 原生呈现路径已维护 `bool resetBefore`，首帧、时间戳 `delta <= 0` 或 `delta > 500ms` 时 `in.flags = FXRT_RESET_BEFORE`；关闭再重开插帧/切流时 Java 侧 `stopLsfgInternal()` 会 `LsfgFramegen.destroy()` 并在重开后 `initContext` 重置 `g.haveSourceTs`，首帧必然带 resetBefore；seek/切集产生的回退或大跨度时间戳跳变由 `delta <= 0 || delta > 500ms` 触发。`NativeBridge` 未暴露额外 reset 接口，且 Gradle 不重编 `fxfg_jni.cpp`（使用预编译 `libfxfg-android.so`），按约束未修改任何 native 源码/二进制。
 - [x] 验证与构建（2026-12-29）
   - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，77,891,538 字节（74.28 MB），SHA-256 `5EDFFB1429E6BF1DB4AF26F1C98AC8D927B0BF0F52A247BEFE7C146B060F239E`；已复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a_20261229.apk` 并清理工作区 APK；版本号仍为 1.2.1（versionCode 12），未改动 `libfxfg-android.so`、`libc++_shared.so`、`egl-output-format=rgba8` 兜底与包名 `com.bbfg.player`。
+
+#### 2026-12-29 追加：帧率 / 电量 / 时间胶囊统一开关与位置
+
+- [x] 合并到设置页「实时帧率胶囊」开关与位置选择
+  - 备注：`PlayerScreen` 右上角信息行改为 `if (fpsOverlayEnabled && (state.playing || !pipActive))` 才渲染：播放中显示 `FpsBadge`，非画中画显示 `BatteryBadge + ClockBadge`；关闭该开关后帧率、电量、时间一起隐藏；位置选择统一使用 `fpsOverlayPosition` → `fpsOverlayAlignment()` 与原有 top/bottom 避让 padding，整个 Row 一起移动。
+  - 备注：`SettingsScreen` 文案更新为「实时信息胶囊（帧率 / 电量 / 时间）」并说明统一开关与三者同显、关闭全隐；位置标题改为「显示位置（帧率 / 电量 / 时间统一调整）」；`MoreSheet` 对应开关文案同步为「实时信息胶囊（帧率/电量/时间）」。
+- [x] 验证与构建（统一胶囊）
+  - 备注：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,277,098 字节（72.74 MB），SHA-256 `10A53DDB7ECD5E6E21334B92DF0A704AEC02A030724328B58245A195EEB6261B`；已覆盖复制到桌面 `BB-fgplayer_1.2.1_vc12_debug_arm64-v8a_20261229.apk` 并清理工作区 APK。
