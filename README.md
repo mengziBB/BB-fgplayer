@@ -4,7 +4,7 @@
 
 `arm64-v8a` · Android 9+（API 28+）· 包名 `com.bbfg.player` · 当前版本 **v1.2.6**（versionCode 17）
 
-BB-fgplayer（原 MPV-FXFG Standalone / BBplayer）是一个独立归档、可复现构建的 Android 视频播放器：以 `libmpv` 负责解码与精确播放，结合 Frayxel FXFG 的 Vulkan Compute 实时插帧，让天玑（Dimensity）等 `arm64-v8a` 设备也能流畅观影。仓库为独立归档工程（非 GitHub Fork），内置 `libfxfg-android.so` 与 `libc++_shared.so`，安装即用。
+BB-fgplayer 是一个独立归档、可复现构建的 Android 视频播放器：以 `libmpv` 负责解码与精确播放，结合 Frayxel FXFG 的 Vulkan Compute 实时插帧，让天玑（Dimensity）等 `arm64-v8a` 设备也能流畅观影。仓库为独立归档工程（非 GitHub Fork），内置 `libfxfg-android.so` 与 `libc++_shared.so`，安装即用。
 
 ## 主要特性
 
