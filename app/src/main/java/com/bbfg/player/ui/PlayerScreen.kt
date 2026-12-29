@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.DocumentsContract
@@ -25,6 +26,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -152,6 +154,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -176,7 +181,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var siblings by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var siblingIndex by remember { mutableStateOf(-1) }
     var loaded by remember { mutableStateOf(false) }
-    var controlsVisible by remember { mutableStateOf(true) }
+    // [2026-12-29 S2] 进入播放默认隐藏 UI；开始/恢复播放时先隐藏 UI 再播放
+    var controlsVisible by remember { mutableStateOf(false) }
+    var pendingResumeJob by remember { mutableStateOf<Job?>(null) }
     // [PATCH-02] UI 交互触发计数，每次操作递增以重置自动隐藏倒计时（播放 5 秒 / 暂停 10 秒）
     var controlsInteraction by remember { mutableStateOf(0) }
     var sheet by remember { mutableStateOf(PlayerSheet.None) }
@@ -187,6 +194,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var playbackMode by remember { mutableStateOf(settings.playbackMode()) }
     // [T07] 防误触锁屏 / 解锁按钮 / 画中画
     var screenLocked by remember { mutableStateOf(false) }
+    // [2026-12-29 S1] 防误触锁屏时固定当前屏幕方向，解除锁屏后恢复手动/重力感应
+    var lockedOrientation by remember { mutableStateOf<Int?>(null) }
     var unlockButtonVisible by remember { mutableStateOf(false) }
     var pipActive by remember { mutableStateOf(false) }
     // [T09] 睡眠定时 / 片头跳过
@@ -223,6 +232,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
     val macros = remember { settings.macros() }
     var fg by remember { mutableStateOf(settings.frameGen()) }
+    // [2026-12-29 S4] 无伪影（mpv 原生插值）开关，与 FXFG 互斥
+    var mpvNativeInterpolation by remember { mutableStateOf(settings.mpvNativeInterpolation()) }
     var fpsOverlayEnabled by remember { mutableStateOf(settings.fpsOverlayEnabled()) }
     val fpsOverlayPosition = remember { settings.fpsOverlayPosition() }
     val audioManager = remember {
@@ -246,6 +257,17 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     val scope = rememberCoroutineScope()
+    // [2026-12-29 S2] 先淡出隐藏 UI，稍后恢复播放（双击/暂停按钮恢复共用）
+    fun hideUiThenPlay() {
+        pendingResumeJob?.cancel()
+        sheet = PlayerSheet.None
+        controlsVisible = false
+        unlockButtonVisible = false
+        pendingResumeJob = scope.launch {
+            delay(160)
+            if (MpvController.state.value.paused) MpvController.setPause(false)
+        }
+    }
     val haptics = LocalHapticFeedback.current
     val refreshRate = remember {
         runCatching {
@@ -253,6 +275,55 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 as android.hardware.display.DisplayManager
             dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate ?: 0f
         }.getOrDefault(0f)
+    }
+
+    // [2026-12-29 S3] 右上角电量胶囊：监听系统电池广播（sticky 初始化 + 实时更新）
+    var batteryPercent by remember { mutableStateOf(0) }
+    var batteryCharging by remember { mutableStateOf(false) }
+    DisposableEffect(context) {
+        fun applyBattery(intent: Intent?) {
+            if (intent == null) return
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) {
+                batteryPercent = (level * 100f / scale).roundToInt().coerceIn(0, 100)
+            }
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        }
+        val sticky = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        applyBattery(sticky)
+        val batteryReceiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                applyBattery(intent)
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                batteryReceiver,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(batteryReceiver) }
+        }
+    }
+    // [2026-12-29 补充] 电量旁显示 24 小时制时间（HH:mm），对齐到下一分钟刷新
+    var clockText by remember {
+        mutableStateOf(SimpleDateFormat("HH:mm", Locale.US).format(Date()))
+    }
+    LaunchedEffect(Unit) {
+        val fmt = SimpleDateFormat("HH:mm", Locale.US)
+        while (true) {
+            clockText = fmt.format(Date())
+            val now = System.currentTimeMillis()
+            delay(60_000L - (now % 60_000L) + 50L)
+        }
     }
 
     val lsfgBaseFps: Double = when {
@@ -333,6 +404,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     val targetOrientation = when {
+        screenLocked && lockedOrientation != null -> lockedOrientation!!
         manualOrientation != null -> manualOrientation!!
         orientationMode == SettingsStore.ORIENTATION_SYSTEM ->
             ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
@@ -383,6 +455,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         errorDismissed = false
         // [2026-12-28] 切集时关闭所有侧边面板，避免跳过片头片尾等面板残留在新视频上
         sheet = PlayerSheet.None
+        // [2026-12-29 S2] 切集起播前先隐藏 UI
+        pendingResumeJob?.cancel()
+        controlsVisible = false
         currentRequest = nextReq
         loaded = true
         MpvController.load(
@@ -454,6 +529,35 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         controlsInteraction++
     }
 
+    // [2026-12-29 S4] FXFG 与「无伪影（mpv原生）」互斥：开启 FXFG 时自动关闭原生插值
+    fun applyFgChange(newCfg: FrameGenConfig, showSwitchHint: Boolean = true) {
+        if (newCfg.enabled && mpvNativeInterpolation) {
+            mpvNativeInterpolation = false
+            settings.setMpvNativeInterpolation(false)
+            MpvController.setMpvNativeInterpolation(false)
+            if (showSwitchHint) showHint("已关闭无伪影（mpv原生），启用 FXFG 插帧")
+        }
+        fg = newCfg
+        settings.saveFrameGen(newCfg)
+        MpvController.setFrameGenRuntime(newCfg)
+    }
+
+    fun setNativeInterpolation(enabled: Boolean) {
+        if (mpvNativeInterpolation == enabled) return
+        mpvNativeInterpolation = enabled
+        settings.setMpvNativeInterpolation(enabled)
+        if (enabled && fg.enabled) {
+            // 开启无伪影时自动关闭 FXFG，避免两条插帧链路叠加
+            val updated = fg.copy(enabled = false)
+            fg = updated
+            settings.saveFrameGen(updated)
+            MpvController.setFrameGenRuntime(updated)
+        }
+        MpvController.setMpvNativeInterpolation(enabled)
+        showHint(if (enabled) "已开启无伪影（mpv 原生插值）" else "已关闭无伪影（mpv 原生插值）")
+        poke()
+    }
+
     // [T09] 定时关闭：切换模式时取消旧倒计时 Job；到点暂停并提示；"eof" 由播完拦截
     fun setSleepTimer(mode: String) {
         sleepTimerJob?.cancel()
@@ -502,6 +606,12 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
+        // [2026-12-29 S4] 进入播放器同步「无伪影（mpv原生）」开关，并保证与 FXFG 互斥
+        if (fg.enabled && mpvNativeInterpolation) {
+            mpvNativeInterpolation = false
+            settings.setMpvNativeInterpolation(false)
+        }
+        MpvController.setMpvNativeInterpolation(mpvNativeInterpolation)
         MpvController.setFrameGenRuntime(fg)
         val savedDelay = settings.subDelay()
         val savedFont = settings.subFontSize()
@@ -790,6 +900,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         // [T09] 从设置恢复软件音量增益（默认 100%），系统音量手势仍作用于硬件音乐流
         MpvController.setVolumeGain(settings.volumeGain())
         onDispose {
+            pendingResumeJob?.cancel()
+            pendingResumeJob = null
             if (longPressActive) {
                 longPressActive = false
                 MpvController.setSpeed(longPressPrevSpeed)
@@ -837,6 +949,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 val req = activeRequest
                                 val startAt = req.startPosition
                                 errorDismissed = false
+                                // [2026-12-29 S2] 首次起播前先隐藏 UI 与侧边面板
+                                pendingResumeJob?.cancel()
+                                sheet = PlayerSheet.None
+                                controlsVisible = false
                                 MpvController.load(
                                     req.title,
                                     req.url,
@@ -981,8 +1097,14 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                             }
                         },
                         onDoubleTap = {
-                            MpvController.togglePause()
-                            poke()
+                            // [2026-12-29 S2] 暂停时先隐藏 UI 再恢复播放；播放中则暂停并显示 UI
+                            if (MpvController.state.value.paused) {
+                                hideUiThenPlay()
+                            } else {
+                                pendingResumeJob?.cancel()
+                                MpvController.setPause(true)
+                                poke()
+                            }
                         },
                         // Swallow the platform long press so a hold does not
                         // also register as a single tap on release.
@@ -1121,6 +1243,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         .background(Color.Black.copy(alpha = 0.55f))
                         .clickable {
                             screenLocked = false
+                            lockedOrientation = null
                             unlockButtonVisible = false
                             poke()
                         }
@@ -1145,25 +1268,30 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
 
         val updateFg: (FrameGenConfig) -> Unit = {
-            fg = it
-            settings.saveFrameGen(it)
-            MpvController.setFrameGenRuntime(it)
+            applyFgChange(it, showSwitchHint = true)
             poke()
         }
 
-        AnimatedVisibility(visible = controlsVisible && !screenLocked, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            visible = controlsVisible && !screenLocked,
+            enter = fadeIn(),
+            exit = fadeOut(animationSpec = tween(durationMillis = 150)),
+        ) {
             PlayerControls(
                 state = state,
                 title = activeRequest.title,
                 fg = fg,
+                mpvNativeInterpolation = mpvNativeInterpolation,
                 onBack = onBack,
                 onToggleLock = {
                     if (screenLocked) {
                         screenLocked = false
+                        lockedOrientation = null
                         unlockButtonVisible = false
                         poke()
                     } else {
                         sheet = PlayerSheet.None
+                        lockedOrientation = currentFixedOrientation(context)
                         screenLocked = true
                         unlockButtonVisible = false
                         controlsVisible = false
@@ -1189,11 +1317,21 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     }
                 },
                 onSeek = { MpvController.seekTo(it) },
-                onTogglePause = { MpvController.togglePause(); poke() },
+                onTogglePause = {
+                    // [2026-12-29 S2] 与双击一致：恢复播放前先隐藏 UI；暂停时保留显示
+                    if (MpvController.state.value.paused) {
+                        hideUiThenPlay()
+                    } else {
+                        pendingResumeJob?.cancel()
+                        MpvController.setPause(true)
+                        poke()
+                    }
+                },
                 onSpeed = { MpvController.setSpeed(it); poke() },
                 onSubtitle = { MpvController.setSubtitle(it); poke() },
                 onAudio = { MpvController.setAudio(it); poke() },
                 onFgChange = updateFg,
+                onMpvNativeChange = { setNativeInterpolation(it) },
                 onScreenshot = { MpvController.screenshot(context) { showHint(it) } },
                 onRotate = {
                     val next = nextOrientation90(context, manualOrientation)
@@ -1241,12 +1379,12 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             )
         }
 
-        if (fpsOverlayEnabled && state.playing) {
+        // [2026-12-29 S3] 右上角：帧率胶囊 + 电量胶囊 + 24 小时制时间，并排放置
+        val showFpsBadge = fpsOverlayEnabled && state.playing
+        if (showFpsBadge || !pipActive) {
             val isTop = fpsOverlayPosition.startsWith("top_")
             val isBottom = fpsOverlayPosition.startsWith("bottom_")
-            FpsBadge(
-                base = lsfgBaseFps,
-                delivered = presentFps,
+            Row(
                 modifier = Modifier
                     .align(fpsOverlayAlignment(fpsOverlayPosition))
                     .padding(12.dp)
@@ -1254,7 +1392,17 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         top = if (isTop && controlsVisible) 52.dp else 0.dp,
                         bottom = if (isBottom && controlsVisible) 138.dp else 0.dp,
                     ),
-            )
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showFpsBadge) {
+                    FpsBadge(base = lsfgBaseFps, delivered = presentFps)
+                }
+                if (!pipActive) {
+                    BatteryBadge(percent = batteryPercent, charging = batteryCharging)
+                    ClockBadge(text = clockText)
+                }
+            }
         }
 
         val playerError = listOfNotNull(state.error, state.lsfgError).joinToString("\n")
@@ -1283,9 +1431,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         if (state.lsfgError != null && fg.enabled) {
                             TextButton(onClick = {
                                 val updated = fg.copy(enabled = false)
-                                fg = updated
-                                settings.saveFrameGen(updated)
-                                MpvController.setFrameGenRuntime(updated)
+                                applyFgChange(updated, showSwitchHint = false)
                                 errorDismissed = true
                             }) { Text("关闭插帧", color = Color.White) }
                             TextButton(onClick = {
@@ -1295,9 +1441,11 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                     multiplier = 2,
                                     bypass = false,
                                 )
-                                fg = updated
-                                settings.saveFrameGen(updated)
-                                MpvController.setFrameGenRuntime(updated)
+                                // [2026-12-29 S2] 重试起播前先隐藏 UI
+                                pendingResumeJob?.cancel()
+                                sheet = PlayerSheet.None
+                                controlsVisible = false
+                                applyFgChange(updated, showSwitchHint = false)
                                 errorDismissed = true
                                 showHint("已切换为固定 2× 重试")
                             }) { Text("2× 重试", color = Color.White) }
@@ -1307,6 +1455,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 errorDismissed = true
                                 loaded = true
                                 val req = activeRequest
+                                // [2026-12-29 S2] 重试重新起播前先隐藏 UI 与面板
+                                pendingResumeJob?.cancel()
+                                sheet = PlayerSheet.None
+                                controlsVisible = false
                                 MpvController.load(
                                     req.title,
                                     req.url,
@@ -1321,6 +1473,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 errorDismissed = true
                                 val req = activeRequest
                                 val at = state.position.coerceAtLeast(0.0)
+                                // [2026-12-29 S2] 软件解码重试前先隐藏 UI 与面板
+                                pendingResumeJob?.cancel()
+                                sheet = PlayerSheet.None
+                                controlsVisible = false
                                 MpvController.load(
                                     req.title,
                                     req.url,
@@ -1412,6 +1568,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 PlayerSheet.More -> MoreSheet(
                     state = state,
                     fg = fg,
+                    mpvNativeInterpolation = mpvNativeInterpolation,
                     fpsOverlayEnabled = fpsOverlayEnabled,
                     presentFps = presentFps,
                     refreshRate = refreshRate.toDouble(),
@@ -1421,11 +1578,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                         fpsOverlayEnabled = it
                         settings.setFpsOverlayEnabled(it)
                     },
-                    onFgChange = {
-                        fg = it
-                        settings.saveFrameGen(it)
-                        MpvController.setFrameGenRuntime(it)
-                    },
+                    onFgChange = { applyFgChange(it, showSwitchHint = true) },
+                    onMpvNativeChange = { setNativeInterpolation(it) },
                     onAspectMode = { MpvController.setAspectMode(it) },
                     onVolumeGain = { pct ->
                         MpvController.setVolumeGain(pct)
@@ -1786,12 +1940,59 @@ private fun FpsBadge(base: Double, delivered: Double, modifier: Modifier = Modif
     }
 }
 
+/** [2026-12-29 S3] 电量胶囊：充电中浅绿 ⚡xx%，未充电 ≤20% 橙色，其余白色。 */
+@Composable
+private fun BatteryBadge(percent: Int, charging: Boolean, modifier: Modifier = Modifier) {
+    val text = if (charging) "⚡${percent}%" else "${percent}%"
+    val color = when {
+        charging -> Color(0xFF69F0AE)
+        percent <= 20 -> Color(0xFFFFB74D)
+        else -> Color.White
+    }
+    Row(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            color = color,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            lineHeight = 11.sp,
+        )
+    }
+}
+
+/** [2026-12-29 补充] 24 小时制时间胶囊（HH:mm），与电量/帧率胶囊同款样式。 */
+@Composable
+private fun ClockBadge(text: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            color = Color.White,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            lineHeight = 11.sp,
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerControls(
     state: PlayerState,
     title: String,
     fg: FrameGenConfig,
+    mpvNativeInterpolation: Boolean,
     onBack: () -> Unit,
     onToggleLock: () -> Unit,
     onEnterPip: () -> Unit,
@@ -1801,6 +2002,7 @@ private fun PlayerControls(
     onSubtitle: (String) -> Unit,
     onAudio: (String) -> Unit,
     onFgChange: (FrameGenConfig) -> Unit,
+    onMpvNativeChange: (Boolean) -> Unit,
     onScreenshot: () -> Unit,
     onRotate: () -> Unit,
     hasPrevious: Boolean,
@@ -1921,6 +2123,14 @@ private fun PlayerControls(
                     selected = fg.enabled,
                     onClick = { onFgChange(fg.copy(enabled = !fg.enabled)) },
                     text = if (fg.enabled) "插帧: 开" else "插帧: 关",
+                    height = PanelTopChipHeight,
+                    fontSize = PanelTopChipFontSize,
+                )
+                // [2026-12-29 S4] 无伪影（mpv 原生插值）档位，与 FXFG 互斥
+                PanelFilterChip(
+                    selected = mpvNativeInterpolation,
+                    onClick = { onMpvNativeChange(!mpvNativeInterpolation) },
+                    text = "无伪影（mpv原生）",
                     height = PanelTopChipHeight,
                     fontSize = PanelTopChipFontSize,
                 )
@@ -2594,6 +2804,7 @@ private fun TrackRow(label: String, active: Boolean, onClick: () -> Unit) {
 private fun MoreSheet(
     state: PlayerState,
     fg: FrameGenConfig,
+    mpvNativeInterpolation: Boolean,
     fpsOverlayEnabled: Boolean,
     presentFps: Double,
     refreshRate: Double,
@@ -2601,6 +2812,7 @@ private fun MoreSheet(
     sleepRemainingSec: Int,
     onFpsOverlayToggle: (Boolean) -> Unit,
     onFgChange: (FrameGenConfig) -> Unit,
+    onMpvNativeChange: (Boolean) -> Unit,
     onAspectMode: (String) -> Unit,
     onVolumeGain: (Int) -> Unit,
     onSleepTimer: (String) -> Unit,
@@ -2741,6 +2953,24 @@ private fun MoreSheet(
                 onCheckedChange = { onFgChange(fg.copy(enabled = it)) },
             )
         }
+        // [2026-12-29 S4] 无伪影（mpv 原生插值）与 FXFG 互斥
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            PanelFilterChip(
+                selected = mpvNativeInterpolation,
+                onClick = { onMpvNativeChange(!mpvNativeInterpolation) },
+                text = "无伪影（mpv原生）",
+            )
+        }
+        Text(
+            "关闭 FXFG 后启用 mpv display-resample 原生插值：无撕裂无鬼影、省电，适合窗户/栅栏多的片源；与 FXFG 互斥。",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.72f),
+        )
+        Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("实时帧率胶囊", modifier = Modifier.weight(1f), color = Color.White)
             Switch(
@@ -2838,7 +3068,9 @@ private fun MoreSheet(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                if (state.lsfgActive) {
+                if (mpvNativeInterpolation && !fg.enabled) {
+                    "当前使用无伪影（mpv原生）：mpv display-resample 插值运行中，FXFG 已关闭。"
+                } else if (state.lsfgActive) {
                     "Frayxel 已运行：实际倍率 ${state.lsfgMultiplier}×，" +
                         "${if (fg.halfFlow) "半" else "全"}分辨率光流，" +
                         "${if (fg.performanceMode) "性能" else "标准"}着色器。"
@@ -2861,6 +3093,12 @@ private fun MoreSheet(
             Text(
                 "高分辨率片源建议优先使用 2× + 全分辨率 + 标准着色器；" +
                     "高倍率可能因原生库算法限制出现残影。",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFFFD180),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "窗户/栅栏高速移动撕裂明显时：建议 2× + 标准 + 全分辨率 + 宽域运动，或切至无伪影（mpv原生）。",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFFFFD180),
             )
@@ -2980,6 +3218,30 @@ private fun currentDisplayRotation(context: Context): Int {
         activity?.windowManager?.defaultDisplay
     }
     return display?.rotation ?: Surface.ROTATION_0
+}
+
+/**
+ * [2026-12-29 S1] 将当前实际屏幕方向映射为四向固定常量之一，用于防误触锁屏期间锁定旋转。
+ */
+private fun currentFixedOrientation(context: Context): Int {
+    val rotation = currentDisplayRotation(context)
+    return when (context.resources.configuration.orientation) {
+        Configuration.ORIENTATION_LANDSCAPE -> {
+            if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_90) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            }
+        }
+        Configuration.ORIENTATION_PORTRAIT -> {
+            if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_270) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+            }
+        }
+        else -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+    }
 }
 
 private fun nextOrientation90(context: Context, currentOrientation: Int?): Int {

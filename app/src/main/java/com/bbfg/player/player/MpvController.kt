@@ -79,6 +79,8 @@ object MpvController {
     private var effectiveVo = "gpu"
     private var appliedVo = ""
     private var fgEnabled = false
+    // [2026-12-29 S4] 无伪影档位：FXFG 关闭时启用 mpv 原生 display-resample 插值
+    private var mpvNativeInterpolation = false
     private var fgMultiplier = 2
     private var fgFillDisplay = true
     private var fgHalfFlow = false
@@ -738,7 +740,8 @@ object MpvController {
             stopLsfgInternal(detachMpv = false)
             attachDirect()
             cleanupCapture()
-            applySmoothing(false, force = true)
+            // [2026-12-29 S4] 直通/关闭 FXFG 时按「无伪影（mpv原生）」开关决定是否启用原生插值
+            applySmoothing(mpvNativeInterpolation, force = true)
             _state.update {
                 it.copy(
                     lsfgActive = false,
@@ -2040,23 +2043,30 @@ object MpvController {
     }
 
     /**
-     * Keep mpv in plain audio-sync mode. Real FXFG now owns presentation;
-     * enabling mpv's display-resample interpolation at the same time would
-     * mix two different frame-generation paths and corrupt pacing. The output
-     * SurfaceView is asked for the panel refresh rate only when FXFG is active.
+     * [2026-12-29 S4] 平滑/插值策略：
+     * - FXFG 关闭且启用「无伪影（mpv原生）」：video-sync=display-resample + interpolation=yes + tscale=oversample；
+     * - FXFG 开启或未启用原生插值时：保持 audio-sync + interpolation=no，避免两条插帧路径叠加浪费 GPU。
+     * FXFG 活跃时由 LsfgFramegen 接管呈现，同时请求面板刷新率。
      */
     private fun applySmoothing(enabled: Boolean, force: Boolean = false) {
         if (!initialized) return
         deviceRefreshRate = readRefreshRate()
-        val target = if (enabled) deviceRefreshRate else 0.0
+        val native = !fgEnabled && enabled && mpvNativeInterpolation
+        val target = if (enabled || native) deviceRefreshRate else 0.0
         applySurfaceFrameRate(target)
-        val key = "$enabled|$deviceRefreshRate"
+        val key = "$enabled|$native|$deviceRefreshRate"
         if (!force && key == lastSmoothingKey) return
 
         runCatching {
-            mpvCore.setPropertyString("video-sync", "audio")
-            mpvCore.setPropertyString("interpolation", "no")
-            mpvCore.setPropertyString("tscale", "oversample")
+            if (native) {
+                mpvCore.setPropertyString("video-sync", "display-resample")
+                mpvCore.setPropertyString("interpolation", "yes")
+                mpvCore.setPropertyString("tscale", "oversample")
+            } else {
+                mpvCore.setPropertyString("video-sync", "audio")
+                mpvCore.setPropertyString("interpolation", "no")
+                mpvCore.setPropertyString("tscale", "oversample")
+            }
         }.onFailure { DiagLog.log("player", "applySmoothing failed: ${it.message}") }
 
         runCatching {
@@ -2066,8 +2076,15 @@ object MpvController {
         lastSmoothingKey = key
         DiagLog.log(
             "player",
-            "output enabled=$enabled refresh=$deviceRefreshRate lsfg=$lsfgActive",
+            "output enabled=$enabled native=$native refresh=$deviceRefreshRate lsfg=$lsfgActive",
         )
+    }
+
+    /** [2026-12-29 S4] 切换「无伪影（mpv原生）」档位，立即刷新 mpv 插值选项。 */
+    fun setMpvNativeInterpolation(enabled: Boolean) {
+        mpvNativeInterpolation = enabled
+        DiagLog.log("player", "setMpvNativeInterpolation enabled=$enabled fg=$fgEnabled")
+        applySmoothing(enabled = !fgEnabled && enabled, force = true)
     }
 
     private fun suspendSmoothing() {

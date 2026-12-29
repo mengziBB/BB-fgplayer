@@ -275,6 +275,14 @@ class SettingsStore(context: Context) {
         thermalThrottleEnabled = prefs.getBoolean(KEY_FG_THERMAL_THROTTLE, true),
     )
 
+    // [2026-12-29 S4] 无伪影（mpv 原生插值）持久化开关，默认关闭；与 FXFG 插帧互斥
+    fun mpvNativeInterpolation(): Boolean =
+        prefs.getBoolean(KEY_MPV_NATIVE_INTERPOLATION, false)
+
+    fun setMpvNativeInterpolation(v: Boolean) {
+        prefs.edit().putBoolean(KEY_MPV_NATIVE_INTERPOLATION, v).apply()
+    }
+
     fun saveFrameGen(cfg: FrameGenConfig) {
         prefs.edit()
             .putBoolean(KEY_FG_ENABLED, cfg.enabled)
@@ -712,6 +720,7 @@ class SettingsStore(context: Context) {
         private const val KEY_FG_WIDE = "fg_wide_motion"
         private const val KEY_FG_GPU_TIMING = "fg_gpu_timing"
         private const val KEY_FG_THERMAL_THROTTLE = "fg_thermal_throttle_enabled"
+        private const val KEY_MPV_NATIVE_INTERPOLATION = "mpv_native_interpolation"
         private const val KEY_HISTORY = "history"
         private const val KEY_FPS_OVERLAY = "fps_overlay"
         private const val KEY_FPS_OVERLAY_POS = "fps_overlay_pos"
