@@ -249,77 +249,63 @@ fun SettingsScreen(onBack: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
         ) {
-            item { SectionHeader("外观") }
+            item { SectionHeader("更新检查") }
             item {
                 SettingCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("动态色彩", fontWeight = FontWeight.Medium)
                             Text(
-                                "Android 12+ 跟随壁纸取色",
+                                "当前版本 v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "通过 GitHub Releases 检查更新，应用内下载并调起系统安装器",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(
-                            checked = state.dynamicColor,
-                            onCheckedChange = { vm.setTheme(it, state.darkMode) },
-                        )
-                    }
-                }
-            }
-            item {
-                SettingCard {
-                    Text("主题", fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0 to "跟随系统", 1 to "深色", 2 to "浅色").forEach { (v, label) ->
-                            FilterChip(
-                                selected = state.darkMode == v,
-                                onClick = { vm.setTheme(state.dynamicColor, v) },
-                                label = { Text(label) },
-                            )
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                if (!checkingUpdate) {
+                                    checkingUpdate = true
+                                    AppUpdater.checkNow(context, manual = true) { msg ->
+                                        checkingUpdate = false
+                                        skippedUpdateVersion = AppUpdater.skippedVersion(context)
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            enabled = !checkingUpdate,
+                        ) {
+                            if (checkingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.size(6.dp))
+                            }
+                            Text(if (checkingUpdate) "检查中…" else "检查更新")
                         }
                     }
-                    TextButton(onClick = { vm.resetAppearanceDefaults() }) {
-                        Text("恢复外观默认")
-                    }
-                }
-            }
-
-            item { SectionHeader("WebDAV 连接") }
-            items(state.connections, key = { it.id }) { conn ->
-                SettingCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(conn.name.ifBlank { conn.baseUrl }, fontWeight = FontWeight.Medium)
+                    skippedUpdateVersion?.let { ver ->
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                conn.baseUrl,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                if (conn.anonymous) "匿名访问" else "Basic · ${conn.username}",
+                                "已跳过版本 v$ver（启动时不再提示）",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
                             )
+                            TextButton(
+                                onClick = {
+                                    AppUpdater.clearSkippedVersion(context)
+                                    skippedUpdateVersion = null
+                                    Toast.makeText(context, "已恢复提示 v$ver", Toast.LENGTH_SHORT).show()
+                                },
+                            ) { Text("取消跳过") }
                         }
-                        IconButton(onClick = { editConn = conn; showConnDialog = true }) {
-                            Icon(Icons.Filled.Edit, contentDescription = "编辑")
-                        }
-                        IconButton(onClick = { vm.deleteConnection(conn.id) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "删除")
-                        }
-                    }
-                }
-            }
-            item {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    OutlinedButton(onClick = { editConn = null; showConnDialog = true }) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("添加连接")
                     }
                 }
             }
@@ -364,6 +350,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            item { SectionHeader("已排除的目录") }
             // [PATCH-11/13] 设置页只保留一个入口，点击进入子页面查看/还原已排除目录，避免设置页过长
             item {
                 SettingCard {
@@ -394,35 +381,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            item { SectionHeader("平滑插帧") }
-            item {
-                SettingCard {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { page = 3 },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("插帧与后处理", fontWeight = FontWeight.Medium)
-                            Text(
-                                frameGenSummary(state.frameGen),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
-                    }
-                    if (!state.framegenAvailable) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "FXFG 原生库未加载，插帧将回退为直通输出。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
             item { SectionHeader("播放") }
             item {
                 SettingCard {
@@ -466,6 +424,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            item { SectionHeader("实时信息胶囊") }
             item {
                 SettingCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -518,42 +477,70 @@ fun SettingsScreen(onBack: () -> Unit) {
                     )
                 }
             }
+            item { SectionHeader("主题") }
             item {
                 SettingCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Memory, contentDescription = null)
-                        Spacer(Modifier.padding(4.dp))
-                        Text("帧生成后端", fontWeight = FontWeight.Medium)
+                    Text("主题", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0 to "跟随系统", 1 to "深色", 2 to "浅色").forEach { (v, label) ->
+                            FilterChip(
+                                selected = state.darkMode == v,
+                                onClick = { vm.setTheme(state.dynamicColor, v) },
+                                label = { Text(label) },
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (state.framegenAvailable) {
-                            "Frayxel (FXFG) Vulkan Compute 已加载（${state.framegenVersion}）"
-                        } else {
-                            "FXFG 原生库不可用"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.framegenAvailable) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                    )
-                    Text(
-                        "着色器：内置 SPIR-V，无需外部着色器或模型文件",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Frayxel 仅需 GPU 光流推理，模型与着色器已随原生库打包；当前为 SDR RGBA8 管线。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("动态色彩", fontWeight = FontWeight.Medium)
+                            Text(
+                                "Android 12+ 跟随壁纸取色",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.dynamicColor,
+                            onCheckedChange = { vm.setTheme(it, state.darkMode) },
+                        )
+                    }
+                    TextButton(onClick = { vm.resetAppearanceDefaults() }) {
+                        Text("恢复外观默认")
+                    }
                 }
             }
-
-            item { SectionHeader("高级") }
+            item { SectionHeader("插帧选项") }
+            item {
+                SettingCard {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { page = 3 },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("插帧与后处理", fontWeight = FontWeight.Medium)
+                            Text(
+                                frameGenSummary(state.frameGen),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
+                    }
+                    if (!state.framegenAvailable) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "FXFG 原生库未加载，插帧将回退为直通输出。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+            item { SectionHeader("高级设置") }
             item {
                 SettingCard {
                     Row(
@@ -595,7 +582,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            item { SectionHeader("备份与恢复") }
+            item { SectionHeader("内容备份与恢复") }
             item {
                 SettingCard {
                     Text("导出/导入界面与播放配置", fontWeight = FontWeight.Medium)
@@ -714,63 +701,39 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            item { SectionHeader("更新") }
-            item {
+            item { SectionHeader("WebDAV 连接") }
+            items(state.connections, key = { it.id }) { conn ->
                 SettingCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
+                            Text(conn.name.ifBlank { conn.baseUrl }, fontWeight = FontWeight.Medium)
                             Text(
-                                "当前版本 v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "通过 GitHub Releases 检查更新，应用内下载并调起系统安装器",
+                                conn.baseUrl,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                if (conn.anonymous) "匿名访问" else "Basic · ${conn.username}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        Spacer(Modifier.size(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                if (!checkingUpdate) {
-                                    checkingUpdate = true
-                                    AppUpdater.checkNow(context, manual = true) { msg ->
-                                        checkingUpdate = false
-                                        skippedUpdateVersion = AppUpdater.skippedVersion(context)
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            enabled = !checkingUpdate,
-                        ) {
-                            if (checkingUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(Modifier.size(6.dp))
-                            }
-                            Text(if (checkingUpdate) "检查中…" else "检查更新")
+                        IconButton(onClick = { editConn = conn; showConnDialog = true }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "编辑")
+                        }
+                        IconButton(onClick = { vm.deleteConnection(conn.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "删除")
                         }
                     }
-                    skippedUpdateVersion?.let { ver ->
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "已跳过版本 v$ver（启动时不再提示）",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = {
-                                    AppUpdater.clearSkippedVersion(context)
-                                    skippedUpdateVersion = null
-                                    Toast.makeText(context, "已恢复提示 v$ver", Toast.LENGTH_SHORT).show()
-                                },
-                            ) { Text("取消跳过") }
-                        }
+                }
+            }
+            item {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    OutlinedButton(onClick = { editConn = null; showConnDialog = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text("添加连接")
                     }
                 }
             }
@@ -792,6 +755,40 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Text(
                         "第三方组件：libmpv (GPL-2.0+)、FFmpeg (GPL)、libplacebo (LGPL)、" +
                             "Anime4K (MIT/GPL)、OkHttp (Apache-2.0)、Jetpack Compose (Apache-2.0)。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                SettingCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Memory, contentDescription = null)
+                        Spacer(Modifier.padding(4.dp))
+                        Text("帧生成后端", fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (state.framegenAvailable) {
+                            "Frayxel (FXFG) Vulkan Compute 已加载（${state.framegenVersion}）"
+                        } else {
+                            "FXFG 原生库不可用"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.framegenAvailable) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                    Text(
+                        "着色器：内置 SPIR-V，无需外部着色器或模型文件",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Frayxel 仅需 GPU 光流推理，模型与着色器已随原生库打包；当前为 SDR RGBA8 管线。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
