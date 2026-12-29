@@ -2,10 +2,32 @@
 
 > BB-fgplayer（原 MPV-FXFG Standalone / BBplayer）——基于 Android MPV + Frayxel（FXFG）Vulkan Compute 实时插帧的独立归档与可复现构建仓库（非 Fork），锁定上游工程，防止后续仓库变动或消失影响构建与溯源。
 
-## BB-fgplayer v1.2.5 起播闪烁加修（2026-12-29，versionCode 16）
+## BB-fgplayer v1.2.6「深空液态玻璃」全站 UI 升级（2026-12-29，versionCode 17）
 
-> **起播闪烁加修说明**：本版重点针对开启 FXFG 时首次打开 / 切换视频的起播闪烁做第二轮加修——以「起播几何门控 + FXFG 就绪等待 + 纯黑幕布」替代此前先露出 mpv 直出帧再黑屏切换的路径；同时附带「跳过片头片尾按当前目录 / 当前播放列表独立」与「底部快捷栏播放列表入口前移」。
+> **深空液态玻璃说明**：本版为 OriginOS 7 HD 风格「深空液态玻璃（Liquid Glass）」全站 UI 升级——纯 Jetpack Compose 渐变、高光细边、半透明层次、大圆角与轻按缩放反馈，零新增依赖、无 PixelCopy / 实时模糊库；不改动 `MpvController`、SurfaceView 挂载与旋转热重绑、几何门控与纯黑幕布等播放核心，同时修复平板端右上角帧率/电量/时间徽标遮挡顶部插帧胶囊的问题。
 
+- **🧊 新建液态玻璃设计系统 `ui/theme/GlassModifiers.kt`**
+  - 新增 `LiquidGlassPalette` + `rememberLiquidGlassPalette(player)`，严格区分四套材质，不混用 alpha：
+    - **浅色 / 白色模式**：页底冷灰白 `#F3F5F9`；卡片/Dock 白玻璃 `White 0.88 → 0.72`；描边顶部 `White 0.95` → 底部 `Black 0.08` 细轮廓；主文字 `#14181F` / 次文字 `#525B6B`；未选 Chip `Black 0.05`；轻柔和阴影。
+    - **深色 / 黑色模式**：页底 `#0B0E14`；卡片 `#1B212E 0.78 → #10141C 0.68`；描边 `White 0.26 → 0.05`；主文字 `#F2F5FA` / 次文字 `#A4AEBE`；未选 Chip `White 0.07`。
+    - **播放器强制深色**：烟熏玻璃 `#1D2433 0.74 → #0E121A 0.82`、白字；`PlayerScreen`、顶部插帧胶囊、中央主控、底部玻璃岛、防误触锁屏、`PlayerSidePanel`、`SkipMarkerPanel` 在白色模式下也绝不变亮白。
+    - **动态色彩**：激活态基色取 `MaterialTheme.colorScheme.primary` 生成竖向冰蓝/主题渐变；播放器未启用动态色彩时回落柔和冰蓝 `#3B9BFF`；浅色下过亮 primary 使用 `onPrimary` 保证对比度。
+  - 新增 `Modifier.liquidGlassSurface`（竖向 sheen 半透明渐变 + 竖向导 Brush 高光细边 + 可选阴影）、`liquidGlassActivePill`（通透冰蓝/主题竖向渐变 + 顶部白色高光）、`liquidGlassCircle` 与 `liquidGlassPressScale`（按压 `animateFloatAsState` 平滑缩放到 `0.92f` 回弹）。
+  - `Theme.kt` 默认主色改为柔和冰蓝 `#3B9BFF`，浅色页底 `#F3F5F9` / 深色页底 `#0B0E14`，重排 surface 层次并注入玻璃主题状态。
+- **🧊 播放器界面（`PlayerScreen.kt` + `PanelChips.kt`）**
+  - **修复顶部徽标遮挡**：帧率 / 电量 / 时间状态胶囊在控制条显示时下移至 `104dp`（紧凑）/ `112dp` 安全区（标题栏与插帧胶囊行以下），不再覆盖右上角「光流: 半分辨率」等按钮；胶囊本身改为烟熏玻璃。
+  - 标题栏：返回改为 40dp 圆形玻璃按钮（`Icons.Rounded.ArrowBackIosNew`）；更多入口精简为玻璃胶囊「更多」（`Icons.Rounded.MoreVert`），去掉厚重实心蓝块。
+  - 顶部插帧胶囊：保留全部开关与档位平铺单行横滑，高度 36dp / 13sp、间距 8dp；未选中半透明烟熏玻璃 + 高光细边，选中通透冰蓝/主题玻璃胶囊。
+  - 中央主控：播放/暂停 68dp 烟熏玻璃圆（白色 36dp Rounded 图标）；上一集/下一集 48dp 玻璃圆（24dp Rounded 图标）；全部带 0.92f 轻按反馈，去掉实心蓝圆。
+  - 防误触锁屏：右侧中部改为 64~72dp 圆润烟熏玻璃竖向胶囊（`Icons.Rounded.Lock` + 文案），去掉实心蓝块。
+  - 底部快捷栏：外层改为整条悬浮液态玻璃岛（`RoundedCornerShape(32dp)` + `liquidGlassSurface` + 8dp 阴影）；内部 10 个按钮全部无边框透明融于岛内，仅激活/按下显示柔和冰蓝或白色高亮；单行横滑保留全部入口，顺序为 倍速 → 播放列表 → 播放模式 → 旋转 → 跳片头尾 → 章节 → 字幕 → 音轨 → 画中画 → 截图。
+  - 进度条：5dp 纤细圆润滑轨，活跃轨道柔和冰蓝 → 浅青渐变，白色微光圆点；时间使用等宽字体避免抖动。
+  - 侧边面板、跳过片头片尾面板与更新弹窗：统一 24dp 深空烟熏玻璃圆角（`rgba(14,18,26,0.82)` 底 + 0.75dp 顶部高光细边）与玻璃 Chip。
+- **🧊 主界面与导航（`AppRoot` / `Library` / `Playlist` / `History` / `Settings`）**
+  - `AppRoot.kt`：底部导航改为居中悬浮液态玻璃 Dock（`RoundedCornerShape(32dp)` + `liquidGlassSurface` + 8dp 柔和阴影，最大宽 480dp，轻微底部边距）；选中项平滑高亮底 + 细高光边；图标统一为 `Icons.Rounded.*`；页底使用浅 `#F3F5F9` / 深 `#0B0E14`。
+  - `LibraryScreen` / `PlaylistScreen` / `HistoryScreen` / `SettingsScreen`：卡片、当前列表胶囊、源选择、分段控件、搜索框、筛选 Chip、更新弹窗统一为 16~24dp 细腻液态玻璃/半透明卡片与高光细边；`BrandActionPill` 自适应浅/深玻璃胶囊；设置页 12 个区块顺序与动态色彩并入主题结构保持不变。
+  - 未改动 `MpvController.kt`、`LsfgFramegen.kt`、`fxfg_jni.cpp`、SurfaceView、`aspectControlledFrame`、`firstFrameReady` 纯黑幕布、`SkipScopeConfig`、`libfxfg-android.so`、`libc++_shared.so` 与 `egl-output-format=rgba8` 回退逻辑。
+- **v1.2.5 起播闪烁加修起已包含（累计特性）**：
 - **🚑 起播闪烁加修 1：起播几何门控 + 纯黑幕布**
   - 根因：`load()` 发出 `loadfile` 后立即 `pause=false`，未等待新视频 `video-params/w,h,rotate` 到位与 `SurfaceView` 完成 relayout；首次打开使用 16:9 占位、切换视频保留上一部几何期间，mpv 与 FXFG 已按错误比例输出且进度提前推进。
   - 修复：`PlayerState` 新增 `firstFrameReady`（默认 `true`，每次 `load()` 置 `false`）；`MpvController` 新增 `awaitingFirstGeometry`、`awaitingSurfaceLayout`、`loadGeneration`、`geometrySyncSeenForLoad`，`load()` 先暂停 mpv，等待 `FILE_LOADED / VIDEO_RECONFIG` 同步的新视频首组有效几何（w/h 有效直接原子提交，不等 60ms 防抖）与 SurfaceView 目标比例匹配（`stretch` 直接通过，其余相对误差 ≤3%）；`PlayerScreen` 在 SurfaceView 之上、手势层与控制条之下绘制纯黑不透明幕布，就绪后同一时刻撤幕并恢复播放；门控期间手动暂停会被尊重并保持暂停；单曲循环与同 URL 重播只 `seekTo(0)+setPause(false)`，不经过 `load()`、不会重新拉黑幕。
@@ -41,8 +63,8 @@
 - **播放器 UI 与交互升级**：顶部插帧栏上移并收紧为 `40dp` / `13sp` 紧凑 Chip；进度条上方操作按钮统一胶囊描边、补全「图标 + 文字」、加半透明底色容器并平均分为两行（操作区偏蓝色调、按钮间距加宽）；「播放模式」改为点击弹出说明面板选择；「锁屏」更名为「防误触锁屏」；「截图」与「画中画」移至进度条上方；主控播放/暂停放大至 `68dp` 圆形主按钮、上一集/下一集 `52dp`；进度条缩短居中（最大 `720dp`）；「更多选项面板」按钮放大图标并加外框与文字；UI 自动隐藏改为播放中 `5s` / 暂停时 `10s`；新增高对比度 `PanelFilterChip`，`More` 面板将只读「播放信息」置底。全新清新活力界面：青绿主色 + 纯色背景 + 18dp 大圆角卡片 + 胶囊按钮/分段切换（默认开启动态色彩，Android 12+ 跟随壁纸取色，可在设置关闭改用内置青绿配色）；修复深色模式下设置页等默认文字回退为黑色的问题。
 - **媒体库、播放列表与历史优化**：缩略图模式文件夹与视频卡片统一为 1:1 预览 + 两行标题 + 元信息的等高卡片（文件夹使用彩色渐变图标，去掉多余「文件夹」文字）；源选择、按文件夹/所有视频切换、搜索、路径、继续观看全部并入列表头部随内容整体滚动（横竖屏均不再只剩底部小窗滚动）；列表模式在文件名下方显示目录地址；播放历史页改为圆角卡片并在视频名下方显示目录名与进度条；媒体库新增多选模式（支持多选文件或文件夹批量加入播放列表）；彻底移除长按删除本地文件功能避免误删；播放列表改为圆角列表卡片，保留单项移出并新增多选批量移出。
 - **应用内更新**：启动后后台向 GitHub Releases 公开 API 检查最新版本（24 小时冷却；API 限流 403/429 或失败时自动回退到 `releases/latest` 重定向 + `releases.atom` + `expanded_assets` 网页解析，不消耗 API 配额），发现新版本弹出更新说明与安装包大小，支持「立即更新 / 跳过此版本 / 稍后再说 / 浏览器打开」；OkHttp 流式下载 APK 到 `cacheDir/updates` 并显示进度，优先用 Release 附件的 SHA-256（`digest` 或更新日志）校验完整性，通过 `FileProvider` 调起系统安装器并处理「安装未知应用」授权；设置页新增手动「检查更新」、当前版本号显示与已跳过版本恢复。
-- **兼容性**：包名 `com.bbfg.player` 不变，可覆盖安装 v1.2.4 / v1.2.3 / v1.2.2 / v1.2.1 / v1.2.0 / v1.1.0；跳过片头片尾配置升级后按当前目录 / 播放列表作用域独立保存，未配置过的新目录 / 新播放列表默认关闭并使用 85s / 90s；旧版全局 `skip_intro_*` / `skip_outro_*` 配置不再应用到任何目录或播放列表，需要时在目标目录 / 播放列表中重新开启。保留已有 `fg_flow`，`mpv_native_interpolation` 默认关闭；新安装或未保存插帧配置时默认启用固定 2× + 标准 + 全分辨率 + 宽域运动。应用内覆盖安装要求新旧 APK 签名一致，发布时请固定使用同一签名文件（`local.properties` 的 `fxfg.storeFile` 等或 CI Secrets）。
-- **版本**：`versionName = 1.2.5`，`versionCode = 16`，`minSdk = 28`，`targetSdk/compileSdk = 35`，仅 `arm64-v8a`。
+- **兼容性**：包名 `com.bbfg.player` 不变，可覆盖安装 v1.2.5 / v1.2.4 / v1.2.3 / v1.2.2 / v1.2.1 / v1.2.0 / v1.1.0；跳过片头片尾配置按当前目录 / 播放列表作用域独立保存，未配置过的新目录 / 新播放列表默认关闭并使用 85s / 90s；旧版全局 `skip_intro_*` / `skip_outro_*` 配置不再应用到任何目录或播放列表，需要时在目标目录 / 播放列表中重新开启。保留已有 `fg_flow`，`mpv_native_interpolation` 默认关闭；新安装或未保存插帧配置时默认启用固定 2× + 标准 + 全分辨率 + 宽域运动。应用内覆盖安装要求新旧 APK 签名一致，发布时请固定使用同一签名文件（`local.properties` 的 `fxfg.storeFile` 等或 CI Secrets）。
+- **版本**：`versionName = 1.2.6`，`versionCode = 17`，`minSdk = 28`，`targetSdk/compileSdk = 35`，仅 `arm64-v8a`。
 
 > 以下开源溯源说明与历史修复/构建记录保留原 MPV-FXFG 名称与内容不变。
 
@@ -86,11 +108,11 @@ BB-fgplayer/
 
 ## 2. APK 下载指引
 
-请前往本仓库的 **Releases** 页面下载最新 tag **`v1.2.5`** 下的附件（`arm64-v8a` Debug 构建，`applicationId = com.bbfg.player`）：
+请前往本仓库的 **Releases** 页面下载最新 tag **`v1.2.6`** 下的附件（`arm64-v8a` Debug 构建，`applicationId = com.bbfg.player`）：
 
 | 附件 | 用途 | 签名 |
 | --- | --- | --- |
-| `BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk` | BB-fgplayer v1.2.5 起播闪烁加修测试包 | Android Debug 默认测试证书（v2） |
+| `BB-fgplayer_1.2.6_vc17_debug_arm64-v8a.apk` | BB-fgplayer v1.2.6「深空液态玻璃」全站 UI 升级测试包 | Android Debug 默认测试证书（v2） |
 
 以下为更早的历史 Release（`v1.0.3-fxfg`，旧包名 `com.fxfg.mpvplayer`）附件，保留用于溯源：
 
