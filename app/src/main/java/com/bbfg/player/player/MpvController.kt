@@ -82,10 +82,11 @@ object MpvController {
     // [2026-12-29 S4] 无伪影档位：FXFG 关闭时启用 mpv 原生 display-resample 插值
     private var mpvNativeInterpolation = false
     private var fgMultiplier = 2
-    private var fgFillDisplay = true
+    // [2026-12-29] 默认组合：固定 2× + 标准 + 全分辨率 + 宽域运动
+    private var fgFillDisplay = false
     private var fgHalfFlow = false
     private var fgPerformance = false
-    private var fgWideMotion = false
+    private var fgWideMotion = true
     private var fgGpuTiming = false
     private var fgConfig = FrameGenConfig()
     private var deviceRefreshRate = 0.0

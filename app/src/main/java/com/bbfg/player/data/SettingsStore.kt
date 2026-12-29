@@ -269,7 +269,8 @@ class SettingsStore(context: Context) {
         fillDisplay = prefs.getBoolean(KEY_FG_FILL, false),
         halfFlow = prefs.getFloat(KEY_FG_FLOW, 1f) <= 0.5f,
         performanceMode = prefs.getBoolean(KEY_FG_PERF, false),
-        wideMotion = prefs.getBoolean(KEY_FG_WIDE, false),
+        // [2026-12-29] 默认组合：2× 固定 + 标准着色器 + 全分辨率光流 + 宽域运动
+        wideMotion = prefs.getBoolean(KEY_FG_WIDE, true),
         gpuTiming = prefs.getBoolean(KEY_FG_GPU_TIMING, false),
         bypass = prefs.getBoolean(KEY_FG_BYPASS, false),
         thermalThrottleEnabled = prefs.getBoolean(KEY_FG_THERMAL_THROTTLE, true),

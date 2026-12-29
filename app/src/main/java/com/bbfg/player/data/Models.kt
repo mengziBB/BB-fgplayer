@@ -105,7 +105,7 @@ data class FrameGenConfig(
     val fillDisplay: Boolean = false,
     val halfFlow: Boolean = false,
     val performanceMode: Boolean = false,
-    val wideMotion: Boolean = false,
+    val wideMotion: Boolean = true,
     val gpuTiming: Boolean = false,
     val bypass: Boolean = false,
     val thermalThrottleEnabled: Boolean = true,

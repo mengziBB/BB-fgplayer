@@ -24,3 +24,11 @@
 - 未改动任何原有开关逻辑、跳转子页面逻辑或数据 Key。
 - 验证结果：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,277,498 字节（约 72.74 MB），SHA-256 `225EC20D79600B3E4481D1289D44EFFF2C18BF48292E021656DFE464BBB9F702`；已复制到桌面 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a_20261229_batch2.apk`。
 - 说明：本次为未发布修改，未改动版本号（仍为 `1.2.2 / versionCode 13`）、`README.md` 与已发布 tag/Release；发布前暂存于本文件。
+
+## 第 2 次修改：默认插帧组合调整为 2× + 标准 + 全分辨率 + 宽域运动（2026-12-29）
+
+- `data/Models.kt`：`FrameGenConfig.wideMotion` 默认值 `false → true`（其余默认保持：`enabled=true`、`multiplier=2`、`fillDisplay=false`、`halfFlow=false`、`performanceMode=false`）。
+- `data/SettingsStore.kt`：`frameGen()` 读取 `KEY_FG_WIDE` 的默认值改为 `true`，即首次安装/尚未保存过插帧配置时默认启用宽域运动；`multiplier` 默认 2（非自动补满）、`performanceMode` 默认 false（标准）、`halfFlow` 默认 false（全分辨率）保持不变。
+- `player/MpvController.kt`：运行时默认字段对齐新默认组合：`fgFillDisplay = false`（固定 2×，原默认字段为 true）、`fgWideMotion = true`（原默认 false）；`fgMultiplier=2`、`fgHalfFlow=false`、`fgPerformance=false` 保持。`fgConfig = FrameGenConfig()` 与 `SettingsViewModel` 状态默认值随 `FrameGenConfig` 自动生效。
+- 说明：已通过界面/配置保存过 `fg_wide_motion`、`fg_fill` 等键的旧用户保持其已有显式选择，不被强制覆盖；新安装或未保存过该配置的用户默认即为「2× + 标准 + 全分辨率 + 宽域运动」。
+- 验证结果：`pwsh -NoProfile -File scripts\build-apk.ps1 -Task assembleDebug` 通过（BUILD SUCCESSFUL，0 编译错误）；APK `app/build/outputs/apk/debug/app-debug.apk`，76,450,606 字节（约 72.91 MB），SHA-256 `ED13DD9E3381BF96F30B85D4C7F44380FD4970F597D1B3FD4B18095A5509A913`；已覆盖复制到桌面 `BB-fgplayer_1.2.2_vc13_debug_arm64-v8a_20261229_batch2.apk`。
