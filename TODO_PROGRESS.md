@@ -233,7 +233,7 @@
   - 备注：`gh api releases/latest` 确认最新 Release 为 `v1.2.5`（Latest，非 draft / prerelease），附件 `BB-fgplayer_1.2.5_vc16_debug_arm64-v8a.apk` 大小 76,327,870 字节、GitHub digest `sha256:86b7d00a3c53f00b9bf2a15c85416c33c38535fea9cae1cfd29100a0a6dfee56` 与本地一致；网页回退实测 `expanded_assets/v1.2.5` 返回 APK 链接与相同 sha256 摘要，`releases.atom` 已包含 v1.2.5 条目；v1.2.4 客户端应用内更新可发现 `1.2.5 > 1.2.4` 并提示升级；工作区 APK 已清理。
 
 
-## 2026-12-29 发布：v1.2.6「深空液态玻璃」全站 UI 升级（versionCode 17）——重点：OriginOS 7 HD 风格 Liquid Glass UI
+## 2026-12-29 发布：v1.2.6「深空液态玻璃」全站 UI 升级（versionCode 17）——重点：深空液态玻璃（Liquid Glass）全站 UI
 
 - [x] 版本号与文档更新
   - 备注：`app/build.gradle.kts` 升至 `versionName = 1.2.6`、`versionCode = 17`；`README.md` 置顶「BB-fgplayer v1.2.6『深空液态玻璃』全站 UI 升级」并重点说明四套玻璃材质（浅色/深色/播放器强制深色/动态色彩）、播放器玻璃岛与主控/锁屏/侧边面板、全局玻璃卡片与悬浮 Dock、顶部状态徽标遮挡修复；`CHANGELOG_DRAFT.md` 归档 v1.2.6 修改并重置基线。

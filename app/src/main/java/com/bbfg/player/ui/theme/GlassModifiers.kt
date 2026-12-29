@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * [2026-12-29] OriginOS 7 HD 风格「深空液态玻璃（Liquid Glass）」设计令牌。
+ * [2026-12-29] 「深空液态玻璃（Liquid Glass）」设计令牌。
  *
  * 严格区分四套材质参数，避免浅色/深色/播放器/动态色彩混用：
  * 1. 白色模式（浅色界面）：冷灰白页底 + 白色半透明渐变卡片 + 顶部亮边/底部细黑轮廓；

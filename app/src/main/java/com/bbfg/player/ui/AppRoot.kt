@@ -103,7 +103,7 @@ fun AppRoot(
         return
     }
 
-    // [2026-12-29] OriginOS 7 HD 深空液态玻璃：浅色/深色自适应页底 + 居中悬浮玻璃胶囊 Dock
+    // [2026-12-29] 深空液态玻璃：浅色/深色自适应页底 + 居中悬浮玻璃胶囊 Dock
     val palette = rememberLiquidGlassPalette()
     val scheme = MaterialTheme.colorScheme
     val tabs = listOf(

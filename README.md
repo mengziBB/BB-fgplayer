@@ -4,7 +4,7 @@
 
 ## BB-fgplayer v1.2.6「深空液态玻璃」全站 UI 升级（2026-12-29，versionCode 17）
 
-> **深空液态玻璃说明**：本版为 OriginOS 7 HD 风格「深空液态玻璃（Liquid Glass）」全站 UI 升级——纯 Jetpack Compose 渐变、高光细边、半透明层次、大圆角与轻按缩放反馈，零新增依赖、无 PixelCopy / 实时模糊库；不改动 `MpvController`、SurfaceView 挂载与旋转热重绑、几何门控与纯黑幕布等播放核心，同时修复平板端右上角帧率/电量/时间徽标遮挡顶部插帧胶囊的问题。
+> **深空液态玻璃说明**：本版为「深空液态玻璃（Liquid Glass）」全站 UI 升级——纯 Jetpack Compose 渐变、高光细边、半透明层次、大圆角与轻按缩放反馈，零新增依赖、无 PixelCopy / 实时模糊库；不改动 `MpvController`、SurfaceView 挂载与旋转热重绑、几何门控与纯黑幕布等播放核心，同时修复平板端右上角帧率/电量/时间徽标遮挡顶部插帧胶囊的问题。
 
 - **🧊 新建液态玻璃设计系统 `ui/theme/GlassModifiers.kt`**
   - 新增 `LiquidGlassPalette` + `rememberLiquidGlassPalette(player)`，严格区分四套材质，不混用 alpha：

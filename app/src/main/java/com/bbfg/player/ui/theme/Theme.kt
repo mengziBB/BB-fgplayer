@@ -12,7 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-// [2026-12-29] OriginOS 7 HD 液态玻璃主题：默认主色改为柔和冰蓝 #3B9BFF，深色页底改为深空冷灰黑。
+// [2026-12-29] 深空液态玻璃主题：默认主色改为柔和冰蓝 #3B9BFF，深色页底改为深空冷灰黑。
 val SeedTeal = Color(0xFF3B9BFF)
 val SeedAmber = Color(0xFFF5A742)
 
