@@ -22,11 +22,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bbfg.player.BuildConfig
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.update.AppUpdater
 import com.bbfg.player.update.UpdateInfo
 import com.bbfg.player.update.UpdateUiState
@@ -106,8 +109,17 @@ private fun AvailableUpdateDialog(
     onOpenBrowser: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val palette = rememberLiquidGlassPalette()
+    val dialogShape = RoundedCornerShape(24.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.liquidGlassSurface(
+            shape = dialogShape,
+            palette = palette,
+            shadowElevation = 10.dp,
+        ),
+        shape = dialogShape,
+        containerColor = Color.Transparent,
         title = {
             Column {
                 Text("发现新版本 v${info.versionName}", fontWeight = FontWeight.Bold)
@@ -172,8 +184,17 @@ private fun DownloadingUpdateDialog(
     val total = state.totalBytes
     val downloaded = state.downloadedBytes
     val fraction = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+    val palette = rememberLiquidGlassPalette()
+    val dialogShape = RoundedCornerShape(24.dp)
     AlertDialog(
         onDismissRequest = onCancel,
+        modifier = Modifier.liquidGlassSurface(
+            shape = dialogShape,
+            palette = palette,
+            shadowElevation = 10.dp,
+        ),
+        shape = dialogShape,
+        containerColor = Color.Transparent,
         title = { Text("正在下载更新", fontWeight = FontWeight.Bold) },
         text = {
             Column {
@@ -235,8 +256,17 @@ private fun ReadyToInstallDialog(
     onInstall: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val palette = rememberLiquidGlassPalette()
+    val dialogShape = RoundedCornerShape(24.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.liquidGlassSurface(
+            shape = dialogShape,
+            palette = palette,
+            shadowElevation = 10.dp,
+        ),
+        shape = dialogShape,
+        containerColor = Color.Transparent,
         title = { Text("下载完成", fontWeight = FontWeight.Bold) },
         text = {
             Column {
@@ -269,8 +299,17 @@ private fun UpdateErrorDialog(
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
 ) {
+    val palette = rememberLiquidGlassPalette()
+    val dialogShape = RoundedCornerShape(24.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.liquidGlassSurface(
+            shape = dialogShape,
+            palette = palette,
+            shadowElevation = 10.dp,
+        ),
+        shape = dialogShape,
+        containerColor = Color.Transparent,
         title = { Text("更新失败", fontWeight = FontWeight.Bold) },
         text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {

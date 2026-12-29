@@ -1,7 +1,7 @@
 package com.bbfg.player.ui.theme
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,9 +13,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +64,10 @@ object BrandColors {
     }
 }
 
-/** 圆角胶囊操作按钮，用于媒体库/播放列表的轻量操作入口。 */
+/**
+ * [2026-12-29] 白色模式 / 黑色模式自适应的液态玻璃胶囊操作按钮，用于媒体库/播放列表/历史的轻量入口。
+ * 传入 containerColor（如 scheme.primary）时显示通透主题色激活玻璃；默认显示半透明玻璃与细高光边。
+ */
 @Composable
 fun BrandActionPill(
     text: String,
@@ -72,15 +75,35 @@ fun BrandActionPill(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.primary,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
 ) {
+    val palette = rememberLiquidGlassPalette()
     val shape = RoundedCornerShape(50)
+    val highlighted = containerColor != Color.Unspecified
+    val interaction = remember { MutableInteractionSource() }
+    val textColor = when {
+        !enabled -> palette.textSecondary.copy(alpha = 0.45f)
+        highlighted -> palette.onActive
+        contentColor != Color.Unspecified -> contentColor
+        else -> palette.textPrimary
+    }
     Row(
         modifier = modifier
-            .clip(shape)
-            .background(if (enabled) containerColor else containerColor.copy(alpha = 0.5f))
-            .clickable(enabled = enabled, onClick = onClick)
+            .liquidGlassPressScale(interaction)
+            .then(
+                if (highlighted) {
+                    Modifier.liquidGlassActivePill(shape = shape, palette = palette, shadowElevation = 2.dp)
+                } else {
+                    Modifier.liquidGlassSurface(shape = shape, palette = palette, shadowElevation = 1.dp)
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -89,14 +112,14 @@ fun BrandActionPill(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
+                tint = textColor,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
         }
         Text(
             text,
-            color = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
+            color = textColor,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

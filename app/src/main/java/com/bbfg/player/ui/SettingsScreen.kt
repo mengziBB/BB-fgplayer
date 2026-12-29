@@ -14,7 +14,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -71,6 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +91,10 @@ import com.bbfg.player.data.FrameGenConfig
 import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.data.WebDavConnection
 import com.bbfg.player.player.MpvConfManager
+import com.bbfg.player.ui.theme.liquidGlassActivePill
+import com.bbfg.player.ui.theme.liquidGlassPressScale
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.update.AppUpdater
 import com.bbfg.player.util.DiagLog
 import com.bbfg.player.util.formatSize
@@ -467,11 +475,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                     positions.forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { (value, label) ->
-                                FilterChip(
+                                SettingGlassChip(
                                     selected = state.fpsOverlayPosition == value,
                                     onClick = { vm.setFpsOverlayPosition(value) },
+                                    label = label,
                                     enabled = state.fpsOverlayEnabled,
-                                    label = { Text(label) },
                                 )
                             }
                         }
@@ -492,10 +500,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(0 to "跟随系统", 1 to "深色", 2 to "浅色").forEach { (v, label) ->
-                            FilterChip(
+                            SettingGlassChip(
                                 selected = state.darkMode == v,
                                 onClick = { vm.setTheme(state.dynamicColor, v) },
-                                label = { Text(label) },
+                                label = label,
                             )
                         }
                     }
@@ -1110,15 +1118,68 @@ private fun SectionHeader(title: String) {
     )
 }
 
+/** [2026-12-29] 白色/黑色模式自适应液态玻璃设置卡片：18dp 圆角，去除过重实线边框。 */
 @Composable
 private fun SettingCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Card(
+    val palette = rememberLiquidGlassPalette()
+    val shape = RoundedCornerShape(18.dp)
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .liquidGlassSurface(
+                shape = shape,
+                palette = palette,
+                borderWidth = 0.75.dp,
+                shadowElevation = 1.dp,
+            ),
     ) {
         Column(Modifier.padding(16.dp), content = content)
+    }
+}
+
+/** [2026-12-29] 设置页液态玻璃筛选 Chip：浅色深墨字 / 深色纯白字高对比，选中态通透冰蓝主题渐变。 */
+@Composable
+private fun SettingGlassChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    enabled: Boolean = true,
+) {
+    val palette = rememberLiquidGlassPalette()
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .liquidGlassPressScale(interaction)
+            .then(
+                if (selected) {
+                    Modifier.liquidGlassActivePill(shape = shape, palette = palette)
+                } else {
+                    Modifier.liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = when {
+                !enabled -> palette.chipText.copy(alpha = 0.35f)
+                selected -> palette.onActive
+                else -> palette.chipText
+            },
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1187,11 +1248,11 @@ private fun <T> ChoiceChips(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEach { (value, label) ->
-            FilterChip(
+            SettingGlassChip(
                 selected = selected == value,
                 onClick = { onSelect(value) },
+                label = label,
                 enabled = enabled,
-                label = { Text(label) },
             )
         }
     }

@@ -69,6 +69,9 @@ import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.ui.theme.BrandActionPill
 import com.bbfg.player.ui.theme.BrandColors
+import com.bbfg.player.ui.theme.liquidGlassActivePill
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatSize
 import com.bbfg.player.util.formatTime
 
@@ -207,7 +210,8 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
         }
 
         val scheme = MaterialTheme.colorScheme
-        // 当前播放列表切换（胶囊卡片）
+        val palette = rememberLiquidGlassPalette()
+        // 当前播放列表切换（液态玻璃胶囊）
         Row(
             Modifier
                 .fillMaxWidth()
@@ -217,8 +221,11 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
             Box(Modifier.weight(1f)) {
                 Row(
                     Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(scheme.primaryContainer.copy(alpha = 0.75f))
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(50),
+                            palette = palette,
+                            shadowElevation = 1.dp,
+                        )
                         .clickable { menuExpanded = true }
                         .padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -226,13 +233,13 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                     Icon(
                         Icons.Filled.QueueMusic,
                         contentDescription = null,
-                        tint = scheme.primary,
+                        tint = palette.activeBase,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
                         selected.name,
-                        color = scheme.onPrimaryContainer,
+                        color = palette.textPrimary,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -242,7 +249,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                     Icon(
                         Icons.Filled.ArrowDropDown,
                         contentDescription = "切换播放列表",
-                        tint = scheme.onPrimaryContainer,
+                        tint = palette.textSecondary,
                     )
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
@@ -355,10 +362,26 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                         formatSize(item.size).ifBlank { null },
                         if (item.durationMs > 0L) formatTime(item.durationMs / 1000.0) else null,
                     ).joinToString(" · ")
-                    Card(
+                    val itemShape = RoundedCornerShape(18.dp)
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
+                            .then(
+                                if (multiSelectMode && checked) {
+                                    Modifier.liquidGlassActivePill(
+                                        shape = itemShape,
+                                        palette = palette,
+                                        shadowElevation = 1.dp,
+                                    )
+                                } else {
+                                    Modifier.liquidGlassSurface(
+                                        shape = itemShape,
+                                        palette = palette,
+                                        shadowElevation = 1.dp,
+                                    )
+                                },
+                            )
                             .clickable {
                                 if (multiSelectMode) {
                                     toggleSelect()
@@ -366,15 +389,6 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                                     onPlay(requestFor(item, selected.id))
                                 }
                             },
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (multiSelectMode && checked) {
-                                scheme.primaryContainer.copy(alpha = 0.6f)
-                            } else {
-                                scheme.surfaceContainerHigh
-                            },
-                        ),
                     ) {
                         Row(
                             Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -416,7 +430,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                                     Text(
                                         sub,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurfaceVariant,
+                                        color = palette.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

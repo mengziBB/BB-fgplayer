@@ -55,6 +55,8 @@ import com.bbfg.player.data.HistoryEntry
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.ui.theme.BrandActionPill
 import com.bbfg.player.ui.theme.BrandColors
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatTime
 import com.bbfg.player.webdav.LocalRepository
 import java.text.SimpleDateFormat
@@ -74,6 +76,7 @@ fun HistoryScreen(
     var query by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
+    val palette = rememberLiquidGlassPalette()
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -142,15 +145,15 @@ fun HistoryScreen(
             placeholder = { Text("搜索标题") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = scheme.primary) },
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = scheme.surfaceContainerHigh,
-                unfocusedContainerColor = scheme.surfaceContainerHigh,
-                disabledContainerColor = scheme.surfaceContainerHigh,
-                focusedBorderColor = scheme.primary,
-                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = palette.glassBottom,
+                unfocusedContainerColor = palette.glassBottom,
+                disabledContainerColor = palette.glassBottom.copy(alpha = 0.5f),
+                focusedBorderColor = palette.activeBase,
+                unfocusedBorderColor = palette.borderBottom,
                 disabledBorderColor = Color.Transparent,
-                focusedLeadingIconColor = scheme.primary,
-                unfocusedLeadingIconColor = scheme.primary,
-                cursorColor = scheme.primary,
+                focusedLeadingIconColor = palette.activeBase,
+                unfocusedLeadingIconColor = palette.textSecondary,
+                cursorColor = palette.activeBase,
             ),
         )
 
@@ -281,6 +284,7 @@ private fun HistoryRow(
         0
     }
     val date = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(entry.updatedAt))
+    val palette = rememberLiquidGlassPalette()
     val detail = buildString {
         if (entry.duration > 0) {
             append("${formatTime(entry.position)} / ${formatTime(entry.duration)}")
@@ -290,14 +294,16 @@ private fun HistoryRow(
         }
         append(" · $date")
     }
-    Card(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                palette = palette,
+                shadowElevation = 1.dp,
+            )
             .clickable(onClick = onPlay),
-        shape = RoundedCornerShape(18.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerHigh),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),

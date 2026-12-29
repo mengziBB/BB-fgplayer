@@ -2,21 +2,31 @@ package com.bbfg.player.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,17 +35,25 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bbfg.player.player.PlayerRequest
+import com.bbfg.player.ui.theme.liquidGlassPressScale
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.update.AppUpdater
 
 @Composable
@@ -85,79 +103,104 @@ fun AppRoot(
         return
     }
 
-    // [2026-12-28] 纯色背景 + 轻量胶囊底部导航，统一主界面视觉（已按反馈移除全屏渐变）
+    // [2026-12-29] OriginOS 7 HD 深空液态玻璃：浅色/深色自适应页底 + 居中悬浮玻璃胶囊 Dock
+    val palette = rememberLiquidGlassPalette()
     val scheme = MaterialTheme.colorScheme
-    // [2026-12-28 修复] 透明 Scaffold 不会自动提供 onBackground 内容色；必须显式提供，
-    // 否则深色模式下未写 color 的默认文字（设置页等）会回落到黑色而看不清。
-    CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+    val tabs = listOf(
+        Triple("媒体库", Icons.Rounded.VideoLibrary, 0),
+        Triple("播放列表", Icons.Rounded.QueueMusic, 1),
+        Triple("历史", Icons.Rounded.History, 2),
+        Triple("设置", Icons.Rounded.Settings, 3),
+    )
+    CompositionLocalProvider(LocalContentColor provides palette.textPrimary) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(scheme.background),
+                .background(palette.pageBackground),
         ) {
             Scaffold(
                 containerColor = Color.Transparent,
-                contentColor = scheme.onBackground,
+                contentColor = palette.textPrimary,
                 bottomBar = {
-                    NavigationBar(
-                        containerColor = scheme.surfaceContainer.copy(alpha = 0.94f),
-                        tonalElevation = 0.dp,
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(start = 18.dp, end = 18.dp, bottom = 10.dp, top = 4.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        val itemColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = scheme.onPrimaryContainer,
-                            selectedTextColor = scheme.primary,
-                            indicatorColor = scheme.primaryContainer,
-                            unselectedIconColor = scheme.onSurfaceVariant,
-                            unselectedTextColor = scheme.onSurfaceVariant,
-                        )
-                        NavigationBarItem(
-                            selected = tab == 0,
-                            onClick = { tab = 0 },
-                            icon = { Icon(Icons.Filled.VideoLibrary, contentDescription = null) },
-                            label = {
-                                Text(
-                                    "媒体库",
-                                    fontWeight = if (tab == 0) FontWeight.Bold else FontWeight.Medium,
+                        val dockShape = RoundedCornerShape(32.dp)
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = 480.dp)
+                                .fillMaxWidth()
+                                .liquidGlassSurface(
+                                    shape = dockShape,
+                                    palette = palette,
+                                    shadowElevation = palette.dockShadowElevation,
+                                    borderWidth = 0.75.dp,
                                 )
-                            },
-                            colors = itemColors,
-                        )
-                        NavigationBarItem(
-                            selected = tab == 1,
-                            onClick = { tab = 1 },
-                            icon = { Icon(Icons.Filled.QueueMusic, contentDescription = null) },
-                            label = {
-                                Text(
-                                    "播放列表",
-                                    fontWeight = if (tab == 1) FontWeight.Bold else FontWeight.Medium,
+                                .padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            tabs.forEach { (label, icon, index) ->
+                                val selected = tab == index
+                                val interaction = remember { MutableInteractionSource() }
+                                val highlight by animateColorAsState(
+                                    targetValue = if (selected) {
+                                        palette.activeTop.copy(alpha = 0.30f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    label = "glassDockHighlight",
                                 )
-                            },
-                            colors = itemColors,
-                        )
-                        NavigationBarItem(
-                            selected = tab == 2,
-                            onClick = { tab = 2 },
-                            icon = { Icon(Icons.Filled.History, contentDescription = null) },
-                            label = {
-                                Text(
-                                    "历史",
-                                    fontWeight = if (tab == 2) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            },
-                            colors = itemColors,
-                        )
-                        NavigationBarItem(
-                            selected = tab == 3,
-                            onClick = { tab = 3 },
-                            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                            label = {
-                                Text(
-                                    "设置",
-                                    fontWeight = if (tab == 3) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            },
-                            colors = itemColors,
-                        )
+                                val itemShape = RoundedCornerShape(24.dp)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .liquidGlassPressScale(interaction)
+                                        .clip(itemShape)
+                                        .background(highlight, itemShape)
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(
+                                                    width = 0.5.dp,
+                                                    color = Color.White.copy(
+                                                        alpha = if (palette.isDark) 0.26f else 0.65f,
+                                                    ),
+                                                    shape = itemShape,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .clickable(
+                                            interactionSource = interaction,
+                                            indication = null,
+                                            onClick = { tab = index },
+                                        )
+                                        .padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (selected) palette.activeBase else palette.textSecondary,
+                                        modifier = Modifier.size(23.dp),
+                                    )
+                                    Spacer(Modifier.size(3.dp))
+                                    Text(
+                                        text = label,
+                                        color = if (selected) palette.textPrimary else palette.textSecondary,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
                 },
             ) { padding ->

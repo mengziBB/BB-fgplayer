@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -64,26 +65,26 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -155,6 +156,11 @@ import com.bbfg.player.util.findSubtitlesFor
 import com.bbfg.player.util.formatTime
 import com.bbfg.player.util.isPlayableMedia
 import com.bbfg.player.util.sortedEntries
+import com.bbfg.player.ui.theme.liquidGlassActivePill
+import com.bbfg.player.ui.theme.liquidGlassCircle
+import com.bbfg.player.ui.theme.liquidGlassPressScale
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.webdav.LocalRepository
 import com.bbfg.player.webdav.WebDavRepository
 import kotlinx.coroutines.Dispatchers
@@ -1316,7 +1322,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            Icons.Filled.LockOpen,
+                            Icons.Rounded.LockOpen,
                             contentDescription = "解锁",
                             tint = Color.White,
                             modifier = Modifier.size(30.dp),
@@ -1455,7 +1461,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     .align(fpsOverlayAlignment(fpsOverlayPosition))
                     .padding(if (compactOverlay) 8.dp else 12.dp)
                     .padding(
-                        top = if (isTop && controlsVisible) 52.dp else 0.dp,
+                        // [2026-12-29] 顶部标题栏 + 插帧胶囊行约占 100dp：顶部状态下移出胶囊行安全区，
+                        // 彻底避免帧率/电量/时间徽标遮挡最右侧的「光流: 半分辨率」等插帧按钮。
+                        top = if (isTop && controlsVisible) (if (compactOverlay) 104.dp else 112.dp) else 0.dp,
                         bottom = if (isBottom && controlsVisible) 138.dp else 0.dp,
                     ),
                 horizontalArrangement = Arrangement.spacedBy(if (compactOverlay) 4.dp else 6.dp),
@@ -1816,10 +1824,10 @@ private fun pipRational(width: Int, height: Int): Rational {
 }
 
 private fun playbackModeIcon(mode: PlaybackMode) = when (mode) {
-    PlaybackMode.SINGLE_LOOP -> Icons.Filled.RepeatOne
-    PlaybackMode.SHUFFLE -> Icons.Filled.Shuffle
-    PlaybackMode.SEQUENTIAL -> Icons.Filled.FormatListNumbered
-    PlaybackMode.LIST_LOOP -> Icons.Filled.Repeat
+    PlaybackMode.SINGLE_LOOP -> Icons.Rounded.RepeatOne
+    PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle
+    PlaybackMode.SEQUENTIAL -> Icons.Rounded.FormatListNumbered
+    PlaybackMode.LIST_LOOP -> Icons.Rounded.Repeat
 }
 
 private fun historyPosition(position: Double, duration: Double, eof: Boolean): Double {
@@ -2046,10 +2054,12 @@ private fun FpsBadge(
         else -> Color.White.copy(alpha = 0.85f)
     }
     val text = if (source > 0 && output > 0) "$source→$output" else "${if (source > 0) source else output}"
+    val palette = rememberLiquidGlassPalette(player = true)
+    val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
-            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(horizontal = if (compact) 6.dp else 9.dp, vertical = 3.dp),
+            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+            .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(6.dp).background(dotColor, CircleShape))
@@ -2079,10 +2089,12 @@ private fun BatteryBadge(
         percent <= 20 -> Color(0xFFFFB74D)
         else -> Color.White
     }
+    val palette = rememberLiquidGlassPalette(player = true)
+    val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
-            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(horizontal = if (compact) 6.dp else 9.dp, vertical = 3.dp),
+            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+            .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -2099,10 +2111,12 @@ private fun BatteryBadge(
 /** [2026-12-29 补充] 24 小时制时间胶囊（HH:mm），与电量/帧率胶囊同款样式。 */
 @Composable
 private fun ClockBadge(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val palette = rememberLiquidGlassPalette(player = true)
+    val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
-            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(horizontal = if (compact) 6.dp else 9.dp, vertical = 3.dp),
+            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+            .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -2147,29 +2161,44 @@ private fun PlayerControls(
 ) {
     val layout = rememberWindowLayout()
     val compactControls = layout.isCompactWidth || layout.isShortHeight
+    val palette = rememberLiquidGlassPalette(player = true)
+    val glassShape = RoundedCornerShape(50)
     Box(
         Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.7f),
-                    0.3f to Color.Transparent,
-                    0.6f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.85f),
+                    0f to Color.Black.copy(alpha = 0.62f),
+                    0.28f to Color.Transparent,
+                    0.62f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.80f),
                 ),
             ),
     ) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircleIconButton(onClick = onBack) {
+                // [2026-12-29] 返回按钮：40dp 圆形液态玻璃，替代实心蓝块
+                val backInteraction = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .liquidGlassPressScale(backInteraction)
+                        .liquidGlassCircle(palette = palette, shadowElevation = 2.dp)
+                        .clickable(
+                            interactionSource = backInteraction,
+                            indication = null,
+                            onClick = onBack,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
+                        Icons.Rounded.ArrowBackIosNew,
                         contentDescription = "返回",
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
                 Spacer(Modifier.size(12.dp))
@@ -2215,29 +2244,38 @@ private fun PlayerControls(
                         )
                     }
                 }
-                // [2026-12-28] 更多入口：增加边框与文字标注，并放大三点图标，避免不显眼
-                val moreShape = RoundedCornerShape(14.dp)
+                // [2026-12-29] 更多入口：精简为简洁的液态玻璃胶囊「更多」，去掉厚重实心蓝块
+                val moreInteraction = remember { MutableInteractionSource() }
                 Row(
                     Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(moreShape)
-                        .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
-                        .border(1.5.dp, PanelBlueBorder, moreShape)
-                        .clickable { onOpenSheet(PlayerSheet.More) }
-                        .padding(horizontal = if (compactControls) 8.dp else 12.dp),
+                        .heightIn(min = 40.dp)
+                        .liquidGlassPressScale(moreInteraction)
+                        .liquidGlassSurface(
+                            shape = glassShape,
+                            palette = palette,
+                            borderWidth = 0.75.dp,
+                            shadowElevation = 2.dp,
+                        )
+                        .clickable(
+                            interactionSource = moreInteraction,
+                            indication = null,
+                            onClick = { onOpenSheet(PlayerSheet.More) },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        Icons.Filled.MoreVert,
+                        Icons.Rounded.MoreVert,
                         contentDescription = "更多",
                         tint = Color.White,
-                        modifier = Modifier.size(if (compactControls) 28.dp else 32.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Spacer(Modifier.size(4.dp))
                     Text(
-                        if (compactControls) "更多" else "更多选项面板",
+                        "更多",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
                         maxLines = 1,
                     )
                 }
@@ -2250,8 +2288,8 @@ private fun PlayerControls(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
-                    .padding(top = 2.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(top = 2.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 顶部插帧选项不常点击：使用 40dp 高 / 13sp 字的紧凑 Chip，避免喧宾夺主
@@ -2321,29 +2359,32 @@ private fun PlayerControls(
             Spacer(Modifier.weight(1f))
 
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                // [2026-12-29 手机适配] 平板与手机统一为单行横向滚动操作栏；防误触锁屏独立在屏幕右侧中部，其余 10 个按钮保留
-                val actionPanelShape = RoundedCornerShape(20.dp)
-                val actionGap = if (compactControls) 8.dp else 12.dp
+                // [2026-12-29] 底部快捷栏：整条悬浮液态玻璃岛（RoundedCornerShape(32dp) + liquidGlassSurface），
+                // 内部全部按钮去掉各自外边框，默认透明融于岛内，仅激活/按下显示柔和高亮。
+                val actionPanelShape = RoundedCornerShape(32.dp)
+                val actionGap = if (compactControls) 2.dp else 4.dp
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    // 操作区整体偏蓝：深蓝底 + 天蓝描边；窄屏时收紧高度/内边距/间距
                     Row(
                         modifier = Modifier
                             .widthIn(max = 1040.dp)
                             .fillMaxWidth()
-                            .clip(actionPanelShape)
-                            .background(Color(0xFF101F30).copy(alpha = 0.90f))
-                            .border(1.dp, Color(0xFF8FD6FF).copy(alpha = 0.34f), actionPanelShape)
+                            .liquidGlassSurface(
+                                shape = actionPanelShape,
+                                palette = palette,
+                                borderWidth = 0.75.dp,
+                                shadowElevation = palette.dockShadowElevation,
+                            )
                             .horizontalScroll(rememberScrollState())
                             .padding(
-                                horizontal = if (compactControls) 10.dp else 14.dp,
-                                vertical = if (compactControls) 7.dp else 11.dp,
+                                horizontal = if (compactControls) 8.dp else 12.dp,
+                                vertical = 6.dp,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(actionGap),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PlayerActionChip(
                             text = "${"%.2g".format(state.speed)}×",
-                            icon = Icons.Filled.Speed,
+                            icon = Icons.Rounded.Speed,
                             onClick = { onOpenSheet(PlayerSheet.Speed) },
                             compact = compactControls,
                         )
@@ -2351,7 +2392,7 @@ private fun PlayerControls(
                         // [T06] 播放列表入口
                         PlayerActionChip(
                             text = "播放列表",
-                            icon = Icons.Filled.QueueMusic,
+                            icon = Icons.Rounded.QueueMusic,
                             onClick = { onOpenSheet(PlayerSheet.Playlist) },
                             compact = compactControls,
                         )
@@ -2365,14 +2406,14 @@ private fun PlayerControls(
                         // 旋转入口
                         PlayerActionChip(
                             text = "旋转",
-                            icon = Icons.Filled.ScreenRotation,
+                            icon = Icons.Rounded.ScreenRotation,
                             onClick = onRotate,
                             compact = compactControls,
                         )
                         // [2026-12-28] 独立入口：跳过片头和片尾（任一开启时高亮）
                         PlayerActionChip(
                             text = "跳片头尾",
-                            icon = Icons.Filled.SkipNext,
+                            icon = Icons.Rounded.SkipNext,
                             onClick = onOpenSkipMarkers,
                             selected = skipMarkersActive,
                             compact = compactControls,
@@ -2381,34 +2422,34 @@ private fun PlayerControls(
                         if (state.chapters.isNotEmpty()) {
                             PlayerActionChip(
                                 text = "章节",
-                                icon = Icons.Filled.FormatListNumbered,
+                                icon = Icons.Rounded.FormatListNumbered,
                                 onClick = { onOpenSheet(PlayerSheet.Chapters) },
                                 compact = compactControls,
                             )
                         }
                         PlayerActionChip(
                             text = "字幕",
-                            icon = Icons.Filled.Subtitles,
+                            icon = Icons.Rounded.Subtitles,
                             onClick = { onOpenSheet(PlayerSheet.Subtitle) },
                             compact = compactControls,
                         )
                         PlayerActionChip(
                             text = "音轨",
-                            icon = Icons.Filled.Audiotrack,
+                            icon = Icons.Rounded.Audiotrack,
                             onClick = { onOpenSheet(PlayerSheet.Audio) },
                             compact = compactControls,
                         )
                         // [2026-12-29] 画中画倒数第二、截图最后
                         PlayerActionChip(
                             text = "画中画",
-                            icon = Icons.Filled.PictureInPictureAlt,
+                            icon = Icons.Rounded.PictureInPictureAlt,
                             onClick = onEnterPip,
                             compact = compactControls,
                         )
                         // [2026-12-28 P1] 截图按钮：点击直接保存到相册并提示结果
                         PlayerActionChip(
                             text = "截图",
-                            icon = Icons.Filled.PhotoCamera,
+                            icon = Icons.Rounded.PhotoCamera,
                             onClick = onScreenshot,
                             compact = compactControls,
                         )
@@ -2435,39 +2476,44 @@ private fun PlayerControls(
             modifier = Modifier.align(Alignment.Center),
         )
 
-        // [2026-12-29] 防误触锁屏独立到屏幕右侧正中间：放大并提高辨识度（蓝底高亮描边 + 白色图标/粗体文字）
-        // 手机竖屏（compactWidth）时中央三键较宽，锁屏按钮略向下偏移避免与“下一集”重叠；平板/横屏保持正右侧居中
-        val lockShape = RoundedCornerShape(24.dp)
+        // [2026-12-29] 防误触锁屏独立到屏幕右侧正中间：精简圆润的液态玻璃竖向胶囊/圆形锁按钮，
+        // 未锁定为半透明烟熏玻璃，轻按 0.92f 缩放；去掉厚重实心蓝块。
+        val lockShape = RoundedCornerShape(28.dp)
+        val lockInteraction = remember { MutableInteractionSource() }
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
-                .offset(y = if (layout.isCompactWidth) 92.dp else 0.dp)
+                .offset(y = if (layout.isCompactWidth) 86.dp else 0.dp)
                 .padding(end = if (compactControls) 12.dp else 18.dp)
-                .size(if (compactControls) 76.dp else 84.dp)
-                .clip(lockShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(PanelBlueStart, PanelBlueEnd),
-                    ),
+                .size(width = if (compactControls) 64.dp else 72.dp, height = if (compactControls) 72.dp else 80.dp)
+                .liquidGlassPressScale(lockInteraction)
+                .liquidGlassSurface(
+                    shape = lockShape,
+                    palette = palette,
+                    borderWidth = 0.75.dp,
+                    shadowElevation = 5.dp,
                 )
-                .border(1.5.dp, PanelBlueBorder, lockShape)
-                .clickable(onClick = onToggleLock),
+                .clickable(
+                    interactionSource = lockInteraction,
+                    indication = null,
+                    onClick = onToggleLock,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
-                    Icons.Filled.Lock,
+                    Icons.Rounded.Lock,
                     contentDescription = "防误触锁屏",
                     tint = Color.White,
-                    modifier = Modifier.size(if (compactControls) 32.dp else 34.dp),
+                    modifier = Modifier.size(if (compactControls) 26.dp else 29.dp),
                 )
                 Spacer(Modifier.size(4.dp))
                 Text(
                     "防误触锁屏",
-                    color = Color.White,
-                    fontSize = if (compactControls) 11.sp else 12.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = if (compactControls) 10.sp else 11.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
             }
@@ -2475,7 +2521,10 @@ private fun PlayerControls(
     }
 }
 
-/** [2026-12-28] 进度条上方操作按钮：52dp 描边胶囊 Chip + 22dp 图标。 */
+/**
+ * [2026-12-29] 底部悬浮玻璃岛内嵌无边框按钮：
+ * 默认完全透明融于玻璃岛内，仅激活/选中时显示柔和冰蓝胶囊高亮；轻按 0.92f 缩放反馈。
+ */
 @Composable
 private fun PlayerActionChip(
     text: String,
@@ -2485,42 +2534,68 @@ private fun PlayerActionChip(
     selected: Boolean = false,
     compact: Boolean = false,
 ) {
-    // [2026-12-28] 进度条上方操作区统一偏蓝色调（与顶部青绿插帧栏区分）
-    PanelActionChip(
-        text = text,
-        onClick = onClick,
-        selected = selected,
-        modifier = modifier,
-        // [2026-12-29 手机适配] 窄屏/横屏收紧按钮高度至 44dp
-        minHeight = if (compact) 44.dp else 52.dp,
-        unselectedContainerColor = PanelChipUnselectedContainer,
-        unselectedBorderColor = PanelChipUnselectedBorder,
-        selectedContainerColor = PanelBlueStart,
-        selectedBorderColor = PanelBlueBorder,
-        leadingIcon = {
-            Icon(
-                icon,
-                contentDescription = text,
-                tint = if (selected) Color.White else PanelChipUnselectedText,
-                modifier = Modifier.size(22.dp),
+    val palette = rememberLiquidGlassPalette(player = true)
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = modifier
+            .liquidGlassPressScale(interaction)
+            .clip(shape)
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(palette.activeTop.copy(alpha = 0.30f), shape)
+                        .border(
+                            width = 0.5.dp,
+                            color = Color.White.copy(alpha = 0.22f),
+                            shape = shape,
+                        )
+                } else {
+                    Modifier
+                },
             )
-        },
-    )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(
+                horizontal = if (compact) 9.dp else 12.dp,
+                vertical = if (compact) 8.dp else 9.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = text,
+            tint = if (selected) Color.White else Color.White.copy(alpha = 0.86f),
+            modifier = Modifier.size(if (compact) 19.dp else 21.dp),
+        )
+        Spacer(Modifier.size(if (compact) 4.dp else 5.dp))
+        Text(
+            text,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.90f),
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontSize = if (compact) 12.sp else 13.sp,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
 private fun CircleIconButton(
-    size: Dp = 48.dp,
+    size: Dp = 40.dp,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val palette = rememberLiquidGlassPalette(player = true)
+    val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .size(size)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
-            .border(1.5.dp, PanelBlueBorder, CircleShape)
-            .clickable(onClick = onClick),
+            .liquidGlassPressScale(interaction)
+            .liquidGlassCircle(palette = palette, shadowElevation = 2.dp)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         content()
@@ -2542,11 +2617,16 @@ private fun PrimaryPlaybackRow(
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val mainSize = if (compact) 90.dp else 104.dp
-    val sideSize = if (compact) 64.dp else 76.dp
-    val gap = if (compact) 42.dp else 60.dp
-    val mainIcon = if (compact) 44.dp else 52.dp
-    val sideIcon = if (compact) 30.dp else 36.dp
+    // [2026-12-29] 中央主控：68dp 通透烟熏玻璃播放键 + 48dp 玻璃上一集/下一集，去掉生硬实心蓝圆
+    val palette = rememberLiquidGlassPalette(player = true)
+    val mainSize = 68.dp
+    val sideSize = 48.dp
+    val gap = if (compact) 30.dp else 40.dp
+    val mainIcon = 36.dp
+    val sideIcon = 24.dp
+    val prevInteraction = remember { MutableInteractionSource() }
+    val playInteraction = remember { MutableInteractionSource() }
+    val nextInteraction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.Center,
@@ -2555,14 +2635,18 @@ private fun PrimaryPlaybackRow(
         Box(
             Modifier
                 .size(sideSize)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
-                .border(1.5.dp, PanelBlueBorder, CircleShape)
-                .clickable(enabled = hasPrevious, onClick = onPrevious),
+                .liquidGlassPressScale(prevInteraction)
+                .liquidGlassCircle(palette = palette, shadowElevation = 3.dp)
+                .clickable(
+                    interactionSource = prevInteraction,
+                    indication = null,
+                    enabled = hasPrevious,
+                    onClick = onPrevious,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.SkipPrevious,
+                Icons.Rounded.SkipPrevious,
                 contentDescription = "上一集",
                 tint = Color.White.copy(alpha = if (hasPrevious) 0.95f else 0.3f),
                 modifier = Modifier.size(sideIcon),
@@ -2572,14 +2656,17 @@ private fun PrimaryPlaybackRow(
         Box(
             Modifier
                 .size(mainSize)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
-                .border(1.5.dp, PanelBlueBorder, CircleShape)
-                .clickable(onClick = onTogglePause),
+                .liquidGlassPressScale(playInteraction)
+                .liquidGlassCircle(palette = palette, shadowElevation = 5.dp, borderWidth = 0.9.dp)
+                .clickable(
+                    interactionSource = playInteraction,
+                    indication = null,
+                    onClick = onTogglePause,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                 contentDescription = if (paused) "播放" else "暂停",
                 tint = Color.White,
                 modifier = Modifier.size(mainIcon),
@@ -2589,14 +2676,18 @@ private fun PrimaryPlaybackRow(
         Box(
             Modifier
                 .size(sideSize)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(PanelBlueStart, PanelBlueEnd)))
-                .border(1.5.dp, PanelBlueBorder, CircleShape)
-                .clickable(enabled = hasNext, onClick = onNext),
+                .liquidGlassPressScale(nextInteraction)
+                .liquidGlassCircle(palette = palette, shadowElevation = 3.dp)
+                .clickable(
+                    interactionSource = nextInteraction,
+                    indication = null,
+                    enabled = hasNext,
+                    onClick = onNext,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.SkipNext,
+                Icons.Rounded.SkipNext,
                 contentDescription = "下一集",
                 tint = Color.White.copy(alpha = if (hasNext) 0.95f else 0.3f),
                 modifier = Modifier.size(sideIcon),
@@ -2623,6 +2714,7 @@ private fun SeekBarRow(
         else -> 0f
     }
     val current = if (dragging) dragFraction.toDouble() * duration else state.position
+    val palette = rememberLiquidGlassPalette(player = true)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(
             Modifier
@@ -2669,21 +2761,27 @@ private fun SeekBarRow(
             ) {
                 val thumbSize = 14.dp
                 val trackWidth = maxWidth
+                // [2026-12-29] 纤细圆润滑轨：柔和玻璃底轨 + 冰蓝到浅青活跃渐变 + 微光白色圆点
                 Box(
                     Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.28f)),
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50)),
                 )
                 Box(
                     Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxWidth(fraction)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(MaterialTheme.colorScheme.primary),
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(palette.activeBase, Color(0xFF8FE6FF)),
+                            ),
+                        ),
                 )
                 Box(
                     Modifier
@@ -2691,7 +2789,9 @@ private fun SeekBarRow(
                         .offset(x = (trackWidth - thumbSize) * fraction)
                         .size(thumbSize)
                         .clip(CircleShape)
-                        .background(Color.White),
+                        .background(Color.White)
+                        .border(2.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                        .border(0.75.dp, palette.activeBase.copy(alpha = 0.55f), CircleShape),
                 )
             }
             Spacer(Modifier.size(10.dp))
@@ -2725,28 +2825,34 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
                 .background(Color.Black.copy(alpha = 0.24f))
                 .clickable(onClick = onDismiss),
         )
-        // [FIX-BLACK-TEXT] 侧边面板固定深色半透明底 + 白字；之前跟随浅色主题导致黑底黑字
-        val panelDarkScheme = darkColorScheme(
-            // [2026-12-29] 面板内 Material 按钮/开关统一为防误触锁屏按钮同款蓝色
-            primary = PanelBlueBorder,
-            onPrimary = Color(0xFF0B2440),
-            primaryContainer = PanelBlueStart,
+        // [2026-12-29] 侧边面板统一升级为深空烟熏玻璃圆角面板：24dp 圆角 + rgba(14,18,26,0.82) 烟熏底
+        // + 0.75dp 顶部高光细边；强制 dark/player 令牌，白色模式下也不会变亮白。
+        val playerPalette = rememberLiquidGlassPalette(player = true)
+        val panelScheme = darkColorScheme(
+            primary = playerPalette.activeBase,
+            onPrimary = playerPalette.onActive,
+            primaryContainer = playerPalette.activeBottom,
             onPrimaryContainer = Color.White,
-            surface = Color(0xFF141A1A),
+            surface = Color(0xFF0E121A),
             onSurface = Color.White,
-            surfaceVariant = Color(0xFF2B3434),
-            onSurfaceVariant = Color(0xFFD0D8D8),
+            surfaceVariant = Color(0xFF1D2433),
+            onSurfaceVariant = Color.White.copy(alpha = 0.78f),
         )
-        Surface(
+        val panelShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(panelWidth),
-            shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
-            color = Color(0xE6121717),
-            contentColor = Color.White,
+                .width(panelWidth)
+                .liquidGlassSurface(
+                    shape = panelShape,
+                    palette = playerPalette,
+                    darkTint = Color(0xFF0E121A).copy(alpha = 0.82f),
+                    borderWidth = 0.75.dp,
+                    shadowElevation = 12.dp,
+                ),
         ) {
-            MaterialTheme(colorScheme = panelDarkScheme) {
+            MaterialTheme(colorScheme = panelScheme) {
                 CompositionLocalProvider(LocalContentColor provides Color.White) {
                     Column(Modifier.fillMaxSize().systemBarsPadding()) {
                         content()

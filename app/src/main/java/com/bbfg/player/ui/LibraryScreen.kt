@@ -122,6 +122,9 @@ import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.ui.theme.BrandActionPill
 import com.bbfg.player.ui.theme.BrandColors
+import com.bbfg.player.ui.theme.liquidGlassActivePill
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.fileExt
 import com.bbfg.player.util.findSubtitlesFor
 import com.bbfg.player.util.formatSize
@@ -838,47 +841,52 @@ private fun LibraryHeader(
     onRetry: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val palette = rememberLiquidGlassPalette()
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         SourceSelector(state, onSelectSource)
 
-        // [T03] 整机视频根视图切换：按文件夹（默认）/ 所有视频，胶囊分段控件
+        // [T03] 整机视频根视图切换：按文件夹（默认）/ 所有视频，液态玻璃分段控件
         if (atFolderRoot || atAllVideosRoot) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = scheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            val trackShape = RoundedCornerShape(50)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .liquidGlassSurface(shape = trackShape, palette = palette, borderWidth = 0.75.dp)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    listOf(false to "按文件夹", true to "所有视频").forEach { (all, label) ->
-                        val selected = if (all) atAllVideosRoot else atFolderRoot
-                        Row(
-                            Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (selected) scheme.primary else Color.Transparent)
-                                .clickable { onSwitchDeviceVideoMode(all) }
-                                .padding(vertical = 9.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                if (all) Icons.Outlined.Movie else Icons.Filled.Folder,
-                                contentDescription = null,
-                                tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp),
+                listOf(false to "按文件夹", true to "所有视频").forEach { (all, label) ->
+                    val selected = if (all) atAllVideosRoot else atFolderRoot
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .then(
+                                if (selected) {
+                                    Modifier.liquidGlassActivePill(shape = RoundedCornerShape(50), palette = palette)
+                                } else {
+                                    Modifier
+                                },
                             )
-                            Spacer(Modifier.size(6.dp))
-                            Text(
-                                label,
-                                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            )
-                        }
+                            .clickable { onSwitchDeviceVideoMode(all) }
+                            .padding(vertical = 9.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (all) Icons.Outlined.Movie else Icons.Filled.Folder,
+                            contentDescription = null,
+                            tint = if (selected) palette.onActive else palette.textSecondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            label,
+                            color = if (selected) palette.onActive else palette.textSecondary,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
                     }
                 }
             }
@@ -941,15 +949,15 @@ private fun LibraryHeader(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {}),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = scheme.surfaceContainerHigh,
-                unfocusedContainerColor = scheme.surfaceContainerHigh,
-                disabledContainerColor = scheme.surfaceContainerHigh,
-                focusedBorderColor = scheme.primary,
-                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = palette.glassBottom,
+                unfocusedContainerColor = palette.glassBottom,
+                disabledContainerColor = palette.glassBottom.copy(alpha = 0.5f),
+                focusedBorderColor = palette.activeBase,
+                unfocusedBorderColor = palette.borderBottom,
                 disabledBorderColor = Color.Transparent,
-                focusedLeadingIconColor = scheme.primary,
-                unfocusedLeadingIconColor = scheme.primary,
-                cursorColor = scheme.primary,
+                focusedLeadingIconColor = palette.activeBase,
+                unfocusedLeadingIconColor = palette.textSecondary,
+                cursorColor = palette.activeBase,
             ),
         )
 
@@ -996,10 +1004,15 @@ private fun LibraryHeader(
                     } else {
                         0f
                     }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = scheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth().clickable { onPlayResume(h) },
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(18.dp),
+                                palette = palette,
+                                shadowElevation = 1.dp,
+                            )
+                            .clickable { onPlayResume(h) },
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -1126,11 +1139,15 @@ private fun SourceSelector(state: LibraryUiState, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val current = state.sources.firstOrNull { it.key == state.selectedKey }
     val scheme = MaterialTheme.colorScheme
+    val palette = rememberLiquidGlassPalette()
     Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier
-                .clip(RoundedCornerShape(50))
-                .background(scheme.surfaceContainerHigh)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    palette = palette,
+                    shadowElevation = 1.dp,
+                )
                 .clickable { expanded = true }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1287,31 +1304,30 @@ private fun MediaGridCard(
     onLongClick: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val palette = rememberLiquidGlassPalette()
     val cardPadding = if (compact) 6.dp else 8.dp
     val progress = entryProgress(entry, history)
     val finished = entryFinished(entry, history)
-    val cardShape = RoundedCornerShape(18.dp)
-    val cardModifier = Modifier
-        .fillMaxWidth()
-        .then(
-            if (multiSelectMode && selected) {
-                Modifier.border(2.dp, scheme.primary, cardShape)
-            } else {
-                Modifier
-            },
-        )
-        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-    Card(
-        modifier = cardModifier,
-        shape = cardShape,
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (multiSelectMode && selected) {
-                scheme.primaryContainer.copy(alpha = 0.6f)
-            } else {
-                scheme.surfaceContainerHigh
-            },
-        ),
+    val cardShape = RoundedCornerShape(20.dp)
+    // [2026-12-29] 媒体库卡片：白色/黑色模式自适应液态玻璃卡片，浅底有清晰细轮廓、深底通透有层次
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (multiSelectMode && selected) {
+                    Modifier.liquidGlassActivePill(shape = cardShape, palette = palette, shadowElevation = 1.dp)
+                } else {
+                    Modifier.liquidGlassSurface(shape = cardShape, palette = palette, shadowElevation = 1.dp)
+                },
+            )
+            .then(
+                if (multiSelectMode && selected) {
+                    Modifier.border(1.dp, palette.activeBase.copy(alpha = 0.75f), cardShape)
+                } else {
+                    Modifier
+                },
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         if (entry.isDirectory) {
             // [2026-12-28] 文件夹改为与视频卡片一致的 1:1 预览区 + 两行标题 + 元信息，
@@ -1492,19 +1508,22 @@ private fun MediaRow(
     }
     val locationLabel = (entry.localPath.takeIf { it.isNotBlank() } ?: resolvedFolder ?: fallbackLocation)
         ?.takeIf { it.isNotBlank() }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     val isSelected = multiSelectMode && selected
-    Card(
+    val palette = rememberLiquidGlassPalette()
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .then(if (isSelected) Modifier.border(2.dp, scheme.primary, shape) else Modifier)
+            .then(
+                if (isSelected) {
+                    Modifier.liquidGlassActivePill(shape = shape, palette = palette, shadowElevation = 1.dp)
+                } else {
+                    Modifier.liquidGlassSurface(shape = shape, palette = palette, shadowElevation = 1.dp)
+                },
+            )
+            .then(if (isSelected) Modifier.border(1.dp, palette.activeBase.copy(alpha = 0.75f), shape) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = shape,
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) scheme.primaryContainer.copy(alpha = 0.6f) else scheme.surfaceContainerHigh,
-        ),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),

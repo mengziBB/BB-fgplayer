@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -354,14 +356,18 @@ private fun SkipPreviewCard(
     loading: Boolean,
     failed: Boolean,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val palette = rememberLiquidGlassPalette(player = true)
+    val shape = RoundedCornerShape(16.dp)
     Box(
         Modifier
             .fillMaxWidth()
             .height(124.dp)
-            .clip(shape)
-            .background(Color(0xFF070B0B))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
+            .liquidGlassSurface(
+                shape = shape,
+                palette = palette,
+                darkTint = Color(0xFF070B0B).copy(alpha = 0.90f),
+                borderWidth = 0.75.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -396,7 +402,12 @@ private fun SkipPreviewCard(
             Modifier
                 .align(Alignment.BottomEnd)
                 .padding(6.dp)
-                .background(Color.Black.copy(alpha = 0.74f), RoundedCornerShape(6.dp))
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    palette = palette,
+                    darkTint = Color(0xFF0E121A).copy(alpha = 0.82f),
+                    borderWidth = 0.5.dp,
+                )
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         ) {
             Text(
