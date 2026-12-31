@@ -48,9 +48,15 @@ val LocalLiquidGlassDynamic = staticCompositionLocalOf { false }
 
 val PlayerLiquidIceBlue = Color(0xFF3B9BFF)
 
-/** 播放器玻璃材质语义分档：Clear 浮于视频之上，Regular 承载文字密集面板与玻璃岛。 */
+/**
+ * 播放器玻璃材质语义分档：
+ * - Clear：浮于视频之上的轻量胶囊/徽标；
+ * - ClearProminent：中央播放/切集与锁屏等大按钮，提高不透明度保证清晰可读；
+ * - Regular：文字密集面板与玻璃岛。
+ */
 enum class PlayerGlassVariant {
     Clear,
+    ClearProminent,
     Regular,
 }
 
@@ -97,20 +103,33 @@ fun rememberLiquidGlassPalette(
 
     if (player) {
         val clear = playerVariant == PlayerGlassVariant.Clear
+        val prominent = playerVariant == PlayerGlassVariant.ClearProminent
         return LiquidGlassPalette(
             isDark = true,
             isPlayer = true,
             pageBackground = Color(0xFF05070B),
-            glassTop = Color(0xFF1D2433).copy(alpha = if (clear) 0.34f else 0.78f),
-            glassBottom = Color(0xFF0E121A).copy(alpha = if (clear) 0.24f else 0.84f),
+            glassTop = Color(0xFF1D2433).copy(
+                alpha = when {
+                    clear -> 0.34f
+                    prominent -> 0.64f
+                    else -> 0.78f
+                },
+            ),
+            glassBottom = Color(0xFF0E121A).copy(
+                alpha = when {
+                    clear -> 0.24f
+                    prominent -> 0.54f
+                    else -> 0.84f
+                },
+            ),
             borderTop = Color.White,
             borderTopAlpha = 0.30f,
-            borderBottom = Color.White.copy(alpha = if (clear) 0.08f else 0.06f),
+            borderBottom = Color.White.copy(alpha = if (clear || prominent) 0.08f else 0.06f),
             textPrimary = Color.White,
             textSecondary = Color.White.copy(alpha = 0.72f),
-            chipFill = Color.White.copy(alpha = if (clear) 0.08f else 0.07f),
+            chipFill = Color.White.copy(alpha = if (clear || prominent) 0.08f else 0.07f),
             chipBorderTop = Color.White.copy(alpha = 0.26f),
-            chipBorderBottom = Color.White.copy(alpha = if (clear) 0.08f else 0.05f),
+            chipBorderBottom = Color.White.copy(alpha = if (clear || prominent) 0.08f else 0.05f),
             chipText = Color.White.copy(alpha = 0.88f),
             activeBase = activeBase,
             activeTop = activeTop,

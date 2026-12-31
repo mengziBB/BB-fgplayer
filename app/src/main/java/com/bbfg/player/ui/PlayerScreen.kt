@@ -2170,6 +2170,10 @@ private fun PlayerControls(
     // Regular：承载文字的底部玻璃岛；Clear：浮在视频上的轻量圆形/胶囊控件
     val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Regular)
     val clearPalette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
+    val prominentPalette = rememberLiquidGlassPalette(
+        player = true,
+        playerVariant = PlayerGlassVariant.ClearProminent,
+    )
     val glassShape = RoundedCornerShape(50)
     Box(
         Modifier
@@ -2492,19 +2496,19 @@ private fun PlayerControls(
             modifier = Modifier.align(Alignment.Center),
         )
 
-        // [2026-12-30] 防误触锁屏：浮在视频上的 Clear 玻璃竖向胶囊；锁定态提示见锁屏遮罩中的冰蓝指示
+        // [2026-12-30] 防误触锁屏：ClearProminent 玻璃竖向胶囊，提高不透明度确保清晰；锁定态提示见锁屏遮罩中的冰蓝指示
         val lockShape = RoundedCornerShape(28.dp)
         val lockInteraction = remember { MutableInteractionSource() }
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
-                .offset(y = if (layout.isCompactWidth) 86.dp else 0.dp)
+                .offset(y = if (layout.isCompactWidth) 132.dp else 0.dp)
                 .padding(end = if (compactControls) 12.dp else 18.dp)
                 .size(width = if (compactControls) 64.dp else 72.dp, height = if (compactControls) 72.dp else 80.dp)
                 .liquidGlassPressScale(lockInteraction)
                 .liquidGlassSurface(
                     shape = lockShape,
-                    palette = clearPalette,
+                    palette = prominentPalette,
                     borderWidth = 0.75.dp,
                     shadowElevation = 5.dp,
                 )
@@ -2610,8 +2614,9 @@ private fun CircleIconButton(
 }
 
 /**
- * [2026-12-29] 屏幕正中间的主控三键：播放/暂停与上一集/下一集整体放大、间距加宽。
- * 紧凑屏（手机竖屏/横屏）主控 90dp / 两侧 64dp / 间距 42dp；平板主控 104dp / 两侧 76dp / 间距 60dp。
+ * [2026-12-30] 屏幕正中间的主控三键：播放/暂停与上一集/下一集。
+ * 按要求将 3 个按钮按原尺寸（播放 68dp / 切集 48dp）放大至 3 倍；同时用 ClearProminent 玻璃提高不透明度。
+ * 在手机等窄屏上按可用宽度自动收敛比例，避免溢出或遮挡，仍保持尽可能大的可见尺寸。
  */
 @Composable
 private fun PrimaryPlaybackRow(
@@ -2624,81 +2629,94 @@ private fun PrimaryPlaybackRow(
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    // [2026-12-30] 中央主控：浮在视频上的轻量控件使用 Clear 玻璃；68dp 播放键 + 48dp 切集键
-    val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
-    val mainSize = 68.dp
-    val sideSize = 48.dp
-    val gap = if (compact) 30.dp else 40.dp
-    val mainIcon = 36.dp
-    val sideIcon = 24.dp
-    val prevInteraction = remember { MutableInteractionSource() }
-    val playInteraction = remember { MutableInteractionSource() }
-    val nextInteraction = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(sideSize)
-                .liquidGlassPressScale(prevInteraction)
-                .liquidGlassCircle(palette = palette, shadowElevation = 3.dp)
-                .clickable(
-                    interactionSource = prevInteraction,
-                    indication = null,
-                    enabled = hasPrevious,
-                    onClick = onPrevious,
-                ),
-            contentAlignment = Alignment.Center,
+    // [2026-12-30] 提高不透明度的 ClearProminent 玻璃，按钮在亮/暗视频上都清晰可见
+    val palette = rememberLiquidGlassPalette(
+        player = true,
+        playerVariant = PlayerGlassVariant.ClearProminent,
+    )
+    val baseMain = 68.dp
+    val baseSide = 48.dp
+    val baseGap = if (compact) 12.dp else 16.dp
+    // 非紧凑/平板保留左右锁屏按钮安全区，避免放大后与右侧防误触锁屏按钮重叠
+    val reserveSide = if (compact) 8.dp else 100.dp
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val available = (maxWidth - reserveSide * 2).coerceAtLeast(1.dp)
+        val baseTotal = baseSide * 2 + baseMain + baseGap * 2
+        val scale = (available / baseTotal).coerceIn(1f, 3f)
+        val mainSize = baseMain * scale
+        val sideSize = baseSide * scale
+        val gap = baseGap * scale
+        val mainIcon = 36.dp * scale
+        val sideIcon = 24.dp * scale
+        val prevInteraction = remember { MutableInteractionSource() }
+        val playInteraction = remember { MutableInteractionSource() }
+        val nextInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.Rounded.SkipPrevious,
-                contentDescription = "上一集",
-                tint = Color.White.copy(alpha = if (hasPrevious) 0.95f else 0.3f),
-                modifier = Modifier.size(sideIcon),
-            )
-        }
-        Spacer(Modifier.size(gap))
-        Box(
-            Modifier
-                .size(mainSize)
-                .liquidGlassPressScale(playInteraction)
-                .liquidGlassCircle(palette = palette, shadowElevation = 5.dp, borderWidth = 0.9.dp)
-                .clickable(
-                    interactionSource = playInteraction,
-                    indication = null,
-                    onClick = onTogglePause,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                contentDescription = if (paused) "播放" else "暂停",
-                tint = Color.White,
-                modifier = Modifier.size(mainIcon),
-            )
-        }
-        Spacer(Modifier.size(gap))
-        Box(
-            Modifier
-                .size(sideSize)
-                .liquidGlassPressScale(nextInteraction)
-                .liquidGlassCircle(palette = palette, shadowElevation = 3.dp)
-                .clickable(
-                    interactionSource = nextInteraction,
-                    indication = null,
-                    enabled = hasNext,
-                    onClick = onNext,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Rounded.SkipNext,
-                contentDescription = "下一集",
-                tint = Color.White.copy(alpha = if (hasNext) 0.95f else 0.3f),
-                modifier = Modifier.size(sideIcon),
-            )
+            Box(
+                Modifier
+                    .size(sideSize)
+                    .liquidGlassPressScale(prevInteraction)
+                    .liquidGlassCircle(palette = palette, shadowElevation = 4.dp)
+                    .clickable(
+                        interactionSource = prevInteraction,
+                        indication = null,
+                        enabled = hasPrevious,
+                        onClick = onPrevious,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.SkipPrevious,
+                    contentDescription = "上一集",
+                    tint = Color.White.copy(alpha = if (hasPrevious) 0.95f else 0.3f),
+                    modifier = Modifier.size(sideIcon),
+                )
+            }
+            Spacer(Modifier.size(gap))
+            Box(
+                Modifier
+                    .size(mainSize)
+                    .liquidGlassPressScale(playInteraction)
+                    .liquidGlassCircle(palette = palette, shadowElevation = 6.dp, borderWidth = 0.9.dp)
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = null,
+                        onClick = onTogglePause,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = if (paused) "播放" else "暂停",
+                    tint = Color.White,
+                    modifier = Modifier.size(mainIcon),
+                )
+            }
+            Spacer(Modifier.size(gap))
+            Box(
+                Modifier
+                    .size(sideSize)
+                    .liquidGlassPressScale(nextInteraction)
+                    .liquidGlassCircle(palette = palette, shadowElevation = 4.dp)
+                    .clickable(
+                        interactionSource = nextInteraction,
+                        indication = null,
+                        enabled = hasNext,
+                        onClick = onNext,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.SkipNext,
+                    contentDescription = "下一集",
+                    tint = Color.White.copy(alpha = if (hasNext) 0.95f else 0.3f),
+                    modifier = Modifier.size(sideIcon),
+                )
+            }
         }
     }
 }
