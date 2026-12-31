@@ -1161,7 +1161,7 @@ private fun SettingGlassChip(
                     Modifier
                         .clip(shape)
                         .background(palette.chipFill, shape)
-                        .border(0.5.dp, palette.contentOutline, shape)
+                        .border(1.dp, palette.contentOutline, shape)
                 },
             )
             .clickable(

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -53,6 +54,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bbfg.player.player.PlayerRequest
+import com.bbfg.player.ui.theme.YouthAccentStart
+import com.bbfg.player.ui.theme.YouthFreshStart
+import com.bbfg.player.ui.theme.YouthPrimaryStart
 import com.bbfg.player.ui.theme.liquidGlassPressScale
 import com.bbfg.player.ui.theme.liquidGlassSurface
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
@@ -118,8 +122,51 @@ fun AppRoot(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(palette.pageBackground),
+                .background(Brush.verticalGradient(palette.pageGradient)),
         ) {
+            // [2026-12-30] 青春云雾底：浅色 #F2F6FF→#F7F2FF→#EFFAF8 / 深色 #0D1220→#111827 + 柔彩光晕
+            Box(
+                Modifier
+                    .size(280.dp)
+                    .align(Alignment.TopEnd)
+                    .offset(x = 90.dp, y = (-90).dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                YouthPrimaryStart.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+            Box(
+                Modifier
+                    .size(260.dp)
+                    .align(Alignment.BottomStart)
+                    .offset(x = (-80).dp, y = 90.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                YouthAccentStart.copy(alpha = if (palette.isDark) 0.16f else 0.11f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+            Box(
+                Modifier
+                    .size(200.dp)
+                    .align(Alignment.TopStart)
+                    .offset(x = (-60).dp, y = 120.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                YouthFreshStart.copy(alpha = if (palette.isDark) 0.12f else 0.10f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
             Scaffold(
                 containerColor = Color.Transparent,
                 contentColor = palette.textPrimary,
@@ -159,7 +206,7 @@ fun AppRoot(
                                         shape = dockShape,
                                         palette = palette,
                                         shadowElevation = 8.dp,
-                                        borderWidth = 0.75.dp,
+                                        borderWidth = 1.dp,
                                     )
                                     .padding(6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -170,7 +217,7 @@ fun AppRoot(
                                 val interaction = remember { MutableInteractionSource() }
                                 val highlight by animateColorAsState(
                                     targetValue = if (selected) {
-                                        palette.activeTop.copy(alpha = 0.30f)
+                                        palette.activeBase.copy(alpha = if (palette.isDark) 0.26f else 0.18f)
                                     } else {
                                         Color.Transparent
                                     },
@@ -186,10 +233,8 @@ fun AppRoot(
                                         .then(
                                             if (selected) {
                                                 Modifier.border(
-                                                    width = 0.5.dp,
-                                                    color = Color.White.copy(
-                                                        alpha = if (palette.isDark) 0.26f else 0.65f,
-                                                    ),
+                                                    width = 1.dp,
+                                                    color = palette.activeBase.copy(alpha = 0.55f),
                                                     shape = itemShape,
                                                 )
                                             } else {

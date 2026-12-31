@@ -2064,7 +2064,7 @@ private fun FpsBadge(
     val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
-            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 1.dp)
             .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2099,7 +2099,7 @@ private fun BatteryBadge(
     val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
-            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 1.dp)
             .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2121,7 +2121,7 @@ private fun ClockBadge(text: String, modifier: Modifier = Modifier, compact: Boo
     val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
-            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+            .liquidGlassSurface(shape = shape, palette = palette, borderWidth = 1.dp)
             .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2271,7 +2271,7 @@ private fun PlayerControls(
                         .liquidGlassSurface(
                             shape = glassShape,
                             palette = clearPalette,
-                            borderWidth = 0.75.dp,
+                            borderWidth = 1.dp,
                             shadowElevation = 2.dp,
                         )
                         .clickable(
@@ -2391,7 +2391,7 @@ private fun PlayerControls(
                             .liquidGlassSurface(
                                 shape = actionPanelShape,
                                 palette = palette,
-                                borderWidth = 0.75.dp,
+                                borderWidth = 1.dp,
                                 shadowElevation = palette.dockShadowElevation,
                             )
                             .horizontalScroll(rememberScrollState())
@@ -2509,7 +2509,7 @@ private fun PlayerControls(
                 .liquidGlassSurface(
                     shape = lockShape,
                     palette = prominentPalette,
-                    borderWidth = 0.75.dp,
+                    borderWidth = 1.dp,
                     shadowElevation = 5.dp,
                 )
                 .clickable(
@@ -2561,12 +2561,12 @@ private fun PlayerActionChip(
             .heightIn(min = 44.dp)
             .liquidGlassPressScale(interaction)
             .clip(shape)
-            .then(
-                if (selected) {
-                    Modifier.background(Color.White.copy(alpha = 0.16f), shape)
-                } else {
-                    Modifier
-                },
+            // [2026-12-30] 青春毛玻璃胶囊：每个可点按钮具备清晰胶囊轮廓与高光边
+            .background(Color.White.copy(alpha = if (selected) 0.18f else 0.06f), shape)
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = if (selected) 0.34f else 0.14f),
+                shape = shape,
             )
             .clickable(
                 interactionSource = interaction,
@@ -2681,7 +2681,7 @@ private fun PrimaryPlaybackRow(
                 Modifier
                     .size(mainSize)
                     .liquidGlassPressScale(playInteraction)
-                    .liquidGlassCircle(palette = palette, shadowElevation = 6.dp, borderWidth = 0.9.dp)
+                    .liquidGlassCircle(palette = palette, shadowElevation = 6.dp, borderWidth = 1.dp)
                     .clickable(
                         interactionSource = playInteraction,
                         indication = null,
@@ -2794,7 +2794,7 @@ private fun SeekBarRow(
                         .height(5.dp)
                         .clip(RoundedCornerShape(50))
                         .background(Color.White.copy(alpha = 0.18f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50)),
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50)),
                 )
                 Box(
                     Modifier
@@ -2875,7 +2875,7 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
                 .liquidGlassSurface(
                     shape = panelShape,
                     palette = playerPalette,
-                    borderWidth = 0.75.dp,
+                    borderWidth = 1.dp,
                     shadowElevation = 12.dp,
                 ),
         ) {

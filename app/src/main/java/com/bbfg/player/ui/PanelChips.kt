@@ -98,7 +98,7 @@ internal fun PanelFilterChip(
                         else -> Modifier.liquidGlassSurface(
                             shape = shape,
                             palette = palette,
-                            borderWidth = 0.75.dp,
+                            borderWidth = 1.dp,
                         )
                     },
                 )
@@ -175,7 +175,7 @@ internal fun PanelActionChip(
                         else -> Modifier.liquidGlassSurface(
                             shape = shape,
                             palette = palette,
-                            borderWidth = 0.75.dp,
+                            borderWidth = 1.dp,
                         )
                     },
                 )

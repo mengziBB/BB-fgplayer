@@ -366,7 +366,7 @@ private fun SkipPreviewCard(
                 shape = shape,
                 palette = palette,
                 darkTint = Color(0xFF070B0B).copy(alpha = 0.90f),
-                borderWidth = 0.75.dp,
+                borderWidth = 1.dp,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -406,7 +406,7 @@ private fun SkipPreviewCard(
                     shape = RoundedCornerShape(50),
                     palette = palette,
                     darkTint = Color(0xFF0E121A).copy(alpha = 0.82f),
-                    borderWidth = 0.5.dp,
+                    borderWidth = 1.dp,
                 )
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         ) {

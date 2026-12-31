@@ -24,29 +24,32 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bbfg.player.ui.theme.contentSolidSurface
+import com.bbfg.player.ui.theme.liquidGlassActivePill
 
 /**
  * [2026-12-28] 清新活力的品牌色板：青绿主色 + 天蓝/琥珀/珊瑚点缀，
  * 参考 Infuse / VidHub / Nova 的「大圆角卡片 + 柔和渐变 + 高对比强调色」风格。
  */
 object BrandColors {
-    val Teal = Color(0xFF0E9384)
-    val TealBright = Color(0xFF2DD4BF)
-    val Cyan = Color(0xFF22B8CF)
-    val Sky = Color(0xFF38BDF8)
-    val Coral = Color(0xFFF26B5B)
-    val Amber = Color(0xFFF59E0B)
-    val Violet = Color(0xFF8B5CF6)
+    val Teal = Color(0xFF0EA5E9)
+    val TealBright = Color(0xFF22D3A6)
+    val Cyan = Color(0xFF22D3EE)
+    val Sky = Color(0xFF3B9BFF)
+    val Coral = Color(0xFFFF6B6B)
+    val Amber = Color(0xFFFF9F43)
+    val Violet = Color(0xFF9B7BFF)
 
-    val PlayGradient = listOf(Color(0xFF0E9384), Color(0xFF22D3EE))
-    val WarmGradient = listOf(Color(0xFFF97316), Color(0xFFFB7185))
+    // [2026-12-30] 青春活力 · 毛玻璃胶囊：鲜亮双色微渐变
+    val PlayGradient = listOf(YouthFreshStart, YouthFreshEnd)
+    val WarmGradient = listOf(YouthWarmStart, YouthWarmEnd)
 
     private val FolderGradients = listOf(
-        listOf(Color(0xFF0F8F84), Color(0xFF2DD4BF)),
-        listOf(Color(0xFF2563EB), Color(0xFF38BDF8)),
-        listOf(Color(0xFF7C3AED), Color(0xFFA78BFA)),
-        listOf(Color(0xFFC2410C), Color(0xFFFB923C)),
-        listOf(Color(0xFF0891B2), Color(0xFF22D3EE)),
+        listOf(YouthPrimaryStart, YouthPrimaryEnd),
+        listOf(YouthAccentStart, YouthAccentEnd),
+        listOf(YouthWarmStart, YouthWarmEnd),
+        listOf(YouthFreshStart, YouthFreshEnd),
+        listOf(Color(0xFF38BDF8), Color(0xFF6366F1)),
     )
 
     /** 根据文件夹路径稳定取一组渐变，避免每次重组闪烁。 */
@@ -60,9 +63,9 @@ object BrandColors {
         var h = 7
         for (c in seed) h = (h * 31 + c.code) and 0x7fffffff
         return if (h % 2 == 0) {
-            listOf(Color(0xFF0F766E), Color(0xFF14B8A6))
+            listOf(YouthFreshStart, YouthFreshEnd)
         } else {
-            listOf(Color(0xFF1D4ED8), Color(0xFF0EA5E9))
+            listOf(YouthPrimaryStart, YouthAccentEnd)
         }
     }
 }
@@ -91,18 +94,25 @@ fun BrandActionPill(
         contentColor != Color.Unspecified -> contentColor
         else -> palette.textPrimary
     }
-    // [2026-12-30] 内容层去玻璃化：操作胶囊使用干净的实色/轻轮廓表面，每个视图仅保留 1 个着色主操作
+    // [2026-12-30] 青春毛玻璃胶囊：主操作使用鲜亮双色渐变 + 白色高光边；普通操作使用清晰 1dp 轮廓胶囊
     Row(
         modifier = modifier
             .liquidGlassPressScale(interaction)
-            .clip(shape)
             .then(
                 if (highlighted) {
-                    Modifier.background(palette.activeBase, shape)
+                    Modifier.liquidGlassActivePill(
+                        shape = shape,
+                        palette = palette,
+                        borderWidth = 1.dp,
+                        shadowElevation = 2.dp,
+                    )
                 } else {
-                    Modifier
-                        .background(palette.contentSurface, shape)
-                        .border(0.5.dp, palette.contentOutline, shape)
+                    Modifier.contentSolidSurface(
+                        shape = shape,
+                        palette = palette,
+                        borderWidth = 1.dp,
+                        shadowElevation = 1.dp,
+                    )
                 },
             )
             .clickable(

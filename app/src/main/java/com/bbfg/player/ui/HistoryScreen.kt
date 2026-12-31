@@ -143,12 +143,12 @@ fun HistoryScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
                 .liquidGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(50),
                     palette = palette,
-                    borderWidth = 0.75.dp,
+                    borderWidth = 1.dp,
                 ),
             singleLine = true,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(50),
             placeholder = { Text("搜索标题") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = scheme.primary) },
             colors = OutlinedTextFieldDefaults.colors(

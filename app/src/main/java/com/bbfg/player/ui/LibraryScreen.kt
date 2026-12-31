@@ -946,12 +946,12 @@ private fun LibraryHeader(
                 .fillMaxWidth()
                 .padding(top = 10.dp)
                 .liquidGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(50),
                     palette = palette,
-                    borderWidth = 0.75.dp,
+                    borderWidth = 1.dp,
                 ),
             singleLine = true,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(50),
             placeholder = {
                 Text("搜索当前目录", color = scheme.onSurfaceVariant.copy(alpha = 0.8f))
             },
