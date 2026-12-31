@@ -13,6 +13,8 @@ import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +76,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -91,9 +94,9 @@ import com.bbfg.player.data.FrameGenConfig
 import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.data.WebDavConnection
 import com.bbfg.player.player.MpvConfManager
-import com.bbfg.player.ui.theme.liquidGlassActivePill
+import com.bbfg.player.ui.theme.contentSolidSurface
 import com.bbfg.player.ui.theme.liquidGlassPressScale
-import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.liquidGlassSelectedNeutral
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.update.AppUpdater
 import com.bbfg.player.util.DiagLog
@@ -1118,7 +1121,10 @@ private fun SectionHeader(title: String) {
     )
 }
 
-/** [2026-12-29] 白色/黑色模式自适应液态玻璃设置卡片：18dp 圆角，去除过重实线边框。 */
+/**
+ * [2026-12-30] 内容层去玻璃化：设置卡片改用标准实色表面（浅色纯白 / 深色 #151922）+ 0.5dp 极淡轮廓，
+ * 不再使用玻璃反光边与液态玻璃。18dp 圆角，12 个区块排序保持不变。
+ */
 @Composable
 private fun SettingCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val palette = rememberLiquidGlassPalette()
@@ -1127,18 +1133,13 @@ private fun SettingCard(content: @Composable androidx.compose.foundation.layout.
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .liquidGlassSurface(
-                shape = shape,
-                palette = palette,
-                borderWidth = 0.75.dp,
-                shadowElevation = 1.dp,
-            ),
+            .contentSolidSurface(shape = shape, palette = palette),
     ) {
         Column(Modifier.padding(16.dp), content = content)
     }
 }
 
-/** [2026-12-29] 设置页液态玻璃筛选 Chip：浅色深墨字 / 深色纯白字高对比，选中态通透冰蓝主题渐变。 */
+/** [2026-12-30] 设置页内容 Chip：中性单色选中态 + 实色未选中态，浅/深模式保持高对比清晰。 */
 @Composable
 private fun SettingGlassChip(
     selected: Boolean,
@@ -1155,9 +1156,12 @@ private fun SettingGlassChip(
             .liquidGlassPressScale(interaction)
             .then(
                 if (selected) {
-                    Modifier.liquidGlassActivePill(shape = shape, palette = palette)
+                    Modifier.liquidGlassSelectedNeutral(shape = shape, palette = palette)
                 } else {
-                    Modifier.liquidGlassSurface(shape = shape, palette = palette, borderWidth = 0.5.dp)
+                    Modifier
+                        .clip(shape)
+                        .background(palette.chipFill, shape)
+                        .border(0.5.dp, palette.contentOutline, shape)
                 },
             )
             .clickable(
@@ -1173,7 +1177,7 @@ private fun SettingGlassChip(
             label,
             color = when {
                 !enabled -> palette.chipText.copy(alpha = 0.35f)
-                selected -> palette.onActive
+                selected -> palette.textPrimary
                 else -> palette.chipText
             },
             style = MaterialTheme.typography.labelLarge,

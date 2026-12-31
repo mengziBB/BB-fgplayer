@@ -2,6 +2,7 @@ package com.bbfg.player.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,8 +70,7 @@ import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.ui.theme.BrandActionPill
 import com.bbfg.player.ui.theme.BrandColors
-import com.bbfg.player.ui.theme.liquidGlassActivePill
-import com.bbfg.player.ui.theme.liquidGlassSurface
+import com.bbfg.player.ui.theme.contentSolidSurface
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatSize
 import com.bbfg.player.util.formatTime
@@ -211,7 +211,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
 
         val scheme = MaterialTheme.colorScheme
         val palette = rememberLiquidGlassPalette()
-        // 当前播放列表切换（液态玻璃胶囊）
+        // 当前播放列表切换（内容层实色胶囊，去玻璃化）
         Row(
             Modifier
                 .fillMaxWidth()
@@ -221,11 +221,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
             Box(Modifier.weight(1f)) {
                 Row(
                     Modifier
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(50),
-                            palette = palette,
-                            shadowElevation = 1.dp,
-                        )
+                        .contentSolidSurface(shape = RoundedCornerShape(50), palette = palette)
                         .clickable { menuExpanded = true }
                         .padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -367,19 +363,16 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
+                            .contentSolidSurface(shape = itemShape, palette = palette)
                             .then(
                                 if (multiSelectMode && checked) {
-                                    Modifier.liquidGlassActivePill(
-                                        shape = itemShape,
-                                        palette = palette,
-                                        shadowElevation = 1.dp,
+                                    Modifier.border(
+                                        1.dp,
+                                        palette.activeBase.copy(alpha = 0.75f),
+                                        itemShape,
                                     )
                                 } else {
-                                    Modifier.liquidGlassSurface(
-                                        shape = itemShape,
-                                        palette = palette,
-                                        shadowElevation = 1.dp,
-                                    )
+                                    Modifier
                                 },
                             )
                             .clickable {

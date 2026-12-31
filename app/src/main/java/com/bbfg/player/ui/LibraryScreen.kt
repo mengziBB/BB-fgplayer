@@ -122,7 +122,8 @@ import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.ui.theme.BrandActionPill
 import com.bbfg.player.ui.theme.BrandColors
-import com.bbfg.player.ui.theme.liquidGlassActivePill
+import com.bbfg.player.ui.theme.contentSolidSurface
+import com.bbfg.player.ui.theme.liquidGlassSelectedNeutral
 import com.bbfg.player.ui.theme.liquidGlassSurface
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.fileExt
@@ -845,14 +846,14 @@ private fun LibraryHeader(
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         SourceSelector(state, onSelectSource)
 
-        // [T03] 整机视频根视图切换：按文件夹（默认）/ 所有视频，液态玻璃分段控件
+        // [T03] 整机视频根视图切换：按文件夹（默认）/ 所有视频，内容层实色分段控件（选中态中性单色）
         if (atFolderRoot || atAllVideosRoot) {
             val trackShape = RoundedCornerShape(50)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp)
-                    .liquidGlassSurface(shape = trackShape, palette = palette, borderWidth = 0.75.dp)
+                    .contentSolidSurface(shape = trackShape, palette = palette)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -864,7 +865,10 @@ private fun LibraryHeader(
                             .weight(1f)
                             .then(
                                 if (selected) {
-                                    Modifier.liquidGlassActivePill(shape = RoundedCornerShape(50), palette = palette)
+                                    Modifier.liquidGlassSelectedNeutral(
+                                        shape = RoundedCornerShape(50),
+                                        palette = palette,
+                                    )
                                 } else {
                                     Modifier
                                 },
@@ -877,13 +881,13 @@ private fun LibraryHeader(
                         Icon(
                             if (all) Icons.Outlined.Movie else Icons.Filled.Folder,
                             contentDescription = null,
-                            tint = if (selected) palette.onActive else palette.textSecondary,
+                            tint = if (selected) palette.textPrimary else palette.textSecondary,
                             modifier = Modifier.size(17.dp),
                         )
                         Spacer(Modifier.size(6.dp))
                         Text(
                             label,
-                            color = if (selected) palette.onActive else palette.textSecondary,
+                            color = if (selected) palette.textPrimary else palette.textSecondary,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
@@ -934,10 +938,18 @@ private fun LibraryHeader(
             }
         }
 
+        // 搜索栏属于功能层：保留液态玻璃材质
         OutlinedTextField(
             value = state.query,
             onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(18.dp),
+                    palette = palette,
+                    borderWidth = 0.75.dp,
+                ),
             singleLine = true,
             shape = RoundedCornerShape(18.dp),
             placeholder = {
@@ -949,11 +961,11 @@ private fun LibraryHeader(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {}),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = palette.glassBottom,
-                unfocusedContainerColor = palette.glassBottom,
-                disabledContainerColor = palette.glassBottom.copy(alpha = 0.5f),
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
                 focusedBorderColor = palette.activeBase,
-                unfocusedBorderColor = palette.borderBottom,
+                unfocusedBorderColor = Color.Transparent,
                 disabledBorderColor = Color.Transparent,
                 focusedLeadingIconColor = palette.activeBase,
                 unfocusedLeadingIconColor = palette.textSecondary,
@@ -1007,11 +1019,7 @@ private fun LibraryHeader(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassSurface(
-                                shape = RoundedCornerShape(18.dp),
-                                palette = palette,
-                                shadowElevation = 1.dp,
-                            )
+                            .contentSolidSurface(shape = RoundedCornerShape(18.dp), palette = palette)
                             .clickable { onPlayResume(h) },
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1143,11 +1151,7 @@ private fun SourceSelector(state: LibraryUiState, onSelect: (String) -> Unit) {
     Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier
-                .liquidGlassSurface(
-                    shape = RoundedCornerShape(50),
-                    palette = palette,
-                    shadowElevation = 1.dp,
-                )
+                .contentSolidSurface(shape = RoundedCornerShape(50), palette = palette)
                 .clickable { expanded = true }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1309,17 +1313,11 @@ private fun MediaGridCard(
     val progress = entryProgress(entry, history)
     val finished = entryFinished(entry, history)
     val cardShape = RoundedCornerShape(20.dp)
-    // [2026-12-29] 媒体库卡片：白色/黑色模式自适应液态玻璃卡片，浅底有清晰细轮廓、深底通透有层次
+    // [2026-12-30] 内容层去玻璃化：媒体库卡片使用实色表面（浅色纯白 / 深色 #151922）+ 极淡 0.5dp 轮廓
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (multiSelectMode && selected) {
-                    Modifier.liquidGlassActivePill(shape = cardShape, palette = palette, shadowElevation = 1.dp)
-                } else {
-                    Modifier.liquidGlassSurface(shape = cardShape, palette = palette, shadowElevation = 1.dp)
-                },
-            )
+            .contentSolidSurface(shape = cardShape, palette = palette)
             .then(
                 if (multiSelectMode && selected) {
                     Modifier.border(1.dp, palette.activeBase.copy(alpha = 0.75f), cardShape)
@@ -1515,13 +1513,7 @@ private fun MediaRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .then(
-                if (isSelected) {
-                    Modifier.liquidGlassActivePill(shape = shape, palette = palette, shadowElevation = 1.dp)
-                } else {
-                    Modifier.liquidGlassSurface(shape = shape, palette = palette, shadowElevation = 1.dp)
-                },
-            )
+            .contentSolidSurface(shape = shape, palette = palette)
             .then(if (isSelected) Modifier.border(1.dp, palette.activeBase.copy(alpha = 0.75f), shape) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {

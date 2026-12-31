@@ -156,6 +156,7 @@ import com.bbfg.player.util.findSubtitlesFor
 import com.bbfg.player.util.formatTime
 import com.bbfg.player.util.isPlayableMedia
 import com.bbfg.player.util.sortedEntries
+import com.bbfg.player.ui.theme.PlayerGlassVariant
 import com.bbfg.player.ui.theme.liquidGlassActivePill
 import com.bbfg.player.ui.theme.liquidGlassCircle
 import com.bbfg.player.ui.theme.liquidGlassPressScale
@@ -1307,11 +1308,16 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     },
             )
             if (unlockButtonVisible) {
+                // 已锁定状态提示：保留冰蓝/主题色状态指示（Clear 液态玻璃），与非锁定烟熏玻璃区分
+                val lockedPalette = rememberLiquidGlassPalette(
+                    player = true,
+                    playerVariant = PlayerGlassVariant.Clear,
+                )
                 Box(
                     Modifier
                         .align(Alignment.Center)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .liquidGlassActivePill(shape = CircleShape, palette = lockedPalette)
                         .clickable {
                             screenLocked = false
                             lockedOrientation = null
@@ -2054,7 +2060,7 @@ private fun FpsBadge(
         else -> Color.White.copy(alpha = 0.85f)
     }
     val text = if (source > 0 && output > 0) "$source→$output" else "${if (source > 0) source else output}"
-    val palette = rememberLiquidGlassPalette(player = true)
+    val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
     val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
@@ -2089,7 +2095,7 @@ private fun BatteryBadge(
         percent <= 20 -> Color(0xFFFFB74D)
         else -> Color.White
     }
-    val palette = rememberLiquidGlassPalette(player = true)
+    val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
     val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
@@ -2111,7 +2117,7 @@ private fun BatteryBadge(
 /** [2026-12-29 补充] 24 小时制时间胶囊（HH:mm），与电量/帧率胶囊同款样式。 */
 @Composable
 private fun ClockBadge(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val palette = rememberLiquidGlassPalette(player = true)
+    val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
     val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
@@ -2161,7 +2167,9 @@ private fun PlayerControls(
 ) {
     val layout = rememberWindowLayout()
     val compactControls = layout.isCompactWidth || layout.isShortHeight
-    val palette = rememberLiquidGlassPalette(player = true)
+    // Regular：承载文字的底部玻璃岛；Clear：浮在视频上的轻量圆形/胶囊控件
+    val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Regular)
+    val clearPalette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
     val glassShape = RoundedCornerShape(50)
     Box(
         Modifier
@@ -2180,13 +2188,12 @@ private fun PlayerControls(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // [2026-12-29] 返回按钮：40dp 圆形液态玻璃，替代实心蓝块
+                // [2026-12-30] 返回按钮：Clear 玻璃 40dp 视觉圆钮，外层点击热区补足 44×44dp
                 val backInteraction = remember { MutableInteractionSource() }
                 Box(
                     Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .liquidGlassPressScale(backInteraction)
-                        .liquidGlassCircle(palette = palette, shadowElevation = 2.dp)
                         .clickable(
                             interactionSource = backInteraction,
                             indication = null,
@@ -2194,12 +2201,19 @@ private fun PlayerControls(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        Icons.Rounded.ArrowBackIosNew,
-                        contentDescription = "返回",
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp),
-                    )
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .liquidGlassCircle(palette = clearPalette, shadowElevation = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.ArrowBackIosNew,
+                            contentDescription = "返回",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.size(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -2244,15 +2258,15 @@ private fun PlayerControls(
                         )
                     }
                 }
-                // [2026-12-29] 更多入口：精简为简洁的液态玻璃胶囊「更多」，去掉厚重实心蓝块
+                // [2026-12-30] 更多入口：Clear 玻璃胶囊，触控热区 ≥44dp
                 val moreInteraction = remember { MutableInteractionSource() }
                 Row(
                     Modifier
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = 44.dp)
                         .liquidGlassPressScale(moreInteraction)
                         .liquidGlassSurface(
                             shape = glassShape,
-                            palette = palette,
+                            palette = clearPalette,
                             borderWidth = 0.75.dp,
                             shadowElevation = 2.dp,
                         )
@@ -2261,7 +2275,7 @@ private fun PlayerControls(
                             indication = null,
                             onClick = { onOpenSheet(PlayerSheet.More) },
                         )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -2299,6 +2313,8 @@ private fun PlayerControls(
                     text = if (fg.enabled) "插帧: 开" else "插帧: 关",
                     height = PanelTopChipHeight,
                     fontSize = PanelTopChipFontSize,
+                    // [2026-12-30] 色彩预算：仅主开关使用着色激活胶囊，其余选中态中性单色
+                    accentSelected = true,
                 )
                 // [2026-12-29 S4] 无伪影（mpv 原生插值）档位，与 FXFG 互斥
                 PanelFilterChip(
@@ -2476,8 +2492,7 @@ private fun PlayerControls(
             modifier = Modifier.align(Alignment.Center),
         )
 
-        // [2026-12-29] 防误触锁屏独立到屏幕右侧正中间：精简圆润的液态玻璃竖向胶囊/圆形锁按钮，
-        // 未锁定为半透明烟熏玻璃，轻按 0.92f 缩放；去掉厚重实心蓝块。
+        // [2026-12-30] 防误触锁屏：浮在视频上的 Clear 玻璃竖向胶囊；锁定态提示见锁屏遮罩中的冰蓝指示
         val lockShape = RoundedCornerShape(28.dp)
         val lockInteraction = remember { MutableInteractionSource() }
         Box(
@@ -2489,7 +2504,7 @@ private fun PlayerControls(
                 .liquidGlassPressScale(lockInteraction)
                 .liquidGlassSurface(
                     shape = lockShape,
-                    palette = palette,
+                    palette = clearPalette,
                     borderWidth = 0.75.dp,
                     shadowElevation = 5.dp,
                 )
@@ -2522,8 +2537,9 @@ private fun PlayerControls(
 }
 
 /**
- * [2026-12-29] 底部悬浮玻璃岛内嵌无边框按钮：
- * 默认完全透明融于玻璃岛内，仅激活/选中时显示柔和冰蓝胶囊高亮；轻按 0.92f 缩放反馈。
+ * [2026-12-30] 底部悬浮玻璃岛内嵌无边框按钮：
+ * 默认完全透明融于玻璃岛内，激活态仅使用柔和单色中性胶囊（White 0.16f），不再使用着色胶囊；
+ * 每个按钮触控高度 ≥44dp，轻按 0.92f 缩放反馈（遵循系统减少动态效果）。
  */
 @Composable
 private fun PlayerActionChip(
@@ -2534,22 +2550,16 @@ private fun PlayerActionChip(
     selected: Boolean = false,
     compact: Boolean = false,
 ) {
-    val palette = rememberLiquidGlassPalette(player = true)
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
     Row(
         modifier = modifier
+            .heightIn(min = 44.dp)
             .liquidGlassPressScale(interaction)
             .clip(shape)
             .then(
                 if (selected) {
-                    Modifier
-                        .background(palette.activeTop.copy(alpha = 0.30f), shape)
-                        .border(
-                            width = 0.5.dp,
-                            color = Color.White.copy(alpha = 0.22f),
-                            shape = shape,
-                        )
+                    Modifier.background(Color.White.copy(alpha = 0.16f), shape)
                 } else {
                     Modifier
                 },
@@ -2559,10 +2569,7 @@ private fun PlayerActionChip(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(
-                horizontal = if (compact) 9.dp else 12.dp,
-                vertical = if (compact) 8.dp else 9.dp,
-            ),
+            .padding(horizontal = if (compact) 9.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -2588,7 +2595,7 @@ private fun CircleIconButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val palette = rememberLiquidGlassPalette(player = true)
+    val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
@@ -2617,8 +2624,8 @@ private fun PrimaryPlaybackRow(
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    // [2026-12-29] 中央主控：68dp 通透烟熏玻璃播放键 + 48dp 玻璃上一集/下一集，去掉生硬实心蓝圆
-    val palette = rememberLiquidGlassPalette(player = true)
+    // [2026-12-30] 中央主控：浮在视频上的轻量控件使用 Clear 玻璃；68dp 播放键 + 48dp 切集键
+    val palette = rememberLiquidGlassPalette(player = true, playerVariant = PlayerGlassVariant.Clear)
     val mainSize = 68.dp
     val sideSize = 48.dp
     val gap = if (compact) 30.dp else 40.dp
@@ -2825,9 +2832,12 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
                 .background(Color.Black.copy(alpha = 0.24f))
                 .clickable(onClick = onDismiss),
         )
-        // [2026-12-29] 侧边面板统一升级为深空烟熏玻璃圆角面板：24dp 圆角 + rgba(14,18,26,0.82) 烟熏底
-        // + 0.75dp 顶部高光细边；强制 dark/player 令牌，白色模式下也不会变亮白。
-        val playerPalette = rememberLiquidGlassPalette(player = true)
+        // [2026-12-30] 侧边面板为文字密集区域：使用 Regular 烟熏玻璃（约 0.78 → 0.84），
+        // 24dp 圆角 + 0.75dp 顶部高光细边；强制 dark/player 令牌，白色模式下也不会变亮白。
+        val playerPalette = rememberLiquidGlassPalette(
+            player = true,
+            playerVariant = PlayerGlassVariant.Regular,
+        )
         val panelScheme = darkColorScheme(
             primary = playerPalette.activeBase,
             onPrimary = playerPalette.onActive,
@@ -2847,7 +2857,6 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
                 .liquidGlassSurface(
                     shape = panelShape,
                     palette = playerPalette,
-                    darkTint = Color(0xFF0E121A).copy(alpha = 0.82f),
                     borderWidth = 0.75.dp,
                     shadowElevation = 12.dp,
                 ),

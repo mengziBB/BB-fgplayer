@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -123,27 +125,46 @@ fun AppRoot(
                 contentColor = palette.textPrimary,
                 bottomBar = {
                     Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(start = 18.dp, end = 18.dp, bottom = 10.dp, top = 4.dp),
-                        contentAlignment = Alignment.Center,
+                        Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.BottomCenter,
                     ) {
-                        val dockShape = RoundedCornerShape(32.dp)
-                        Row(
-                            modifier = Modifier
-                                .widthIn(max = 480.dp)
+                        // [2026-12-30] Scroll Edge Effect：Dock 下方背景层竖向渐隐带（44dp，不拦截点击），
+                        // 让滚动到 Dock 后面的列表内容自然淡出，避免生硬裁切。
+                        Box(
+                            Modifier
                                 .fillMaxWidth()
-                                .liquidGlassSurface(
-                                    shape = dockShape,
-                                    palette = palette,
-                                    shadowElevation = palette.dockShadowElevation,
-                                    borderWidth = 0.75.dp,
-                                )
-                                .padding(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .height(44.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            palette.pageBackground.copy(alpha = 0.92f),
+                                        ),
+                                    ),
+                                ),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(start = 18.dp, end = 18.dp, bottom = 10.dp, top = 4.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
+                            val dockShape = RoundedCornerShape(32.dp)
+                            Row(
+                                modifier = Modifier
+                                    .widthIn(max = 480.dp)
+                                    .fillMaxWidth()
+                                    .liquidGlassSurface(
+                                        shape = dockShape,
+                                        palette = palette,
+                                        shadowElevation = 8.dp,
+                                        borderWidth = 0.75.dp,
+                                    )
+                                    .padding(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                             tabs.forEach { (label, icon, index) ->
                                 val selected = tab == index
                                 val interaction = remember { MutableInteractionSource() }
@@ -200,6 +221,7 @@ fun AppRoot(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 },

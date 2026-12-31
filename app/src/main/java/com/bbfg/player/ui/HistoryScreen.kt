@@ -55,6 +55,7 @@ import com.bbfg.player.data.HistoryEntry
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.ui.theme.BrandActionPill
 import com.bbfg.player.ui.theme.BrandColors
+import com.bbfg.player.ui.theme.contentSolidSurface
 import com.bbfg.player.ui.theme.liquidGlassSurface
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatTime
@@ -134,22 +135,28 @@ fun HistoryScreen(
             return@Column
         }
 
+        // 搜索栏属于功能层：保留液态玻璃材质
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(18.dp),
+                    palette = palette,
+                    borderWidth = 0.75.dp,
+                ),
             singleLine = true,
             shape = RoundedCornerShape(18.dp),
             placeholder = { Text("搜索标题") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = scheme.primary) },
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = palette.glassBottom,
-                unfocusedContainerColor = palette.glassBottom,
-                disabledContainerColor = palette.glassBottom.copy(alpha = 0.5f),
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
                 focusedBorderColor = palette.activeBase,
-                unfocusedBorderColor = palette.borderBottom,
+                unfocusedBorderColor = Color.Transparent,
                 disabledBorderColor = Color.Transparent,
                 focusedLeadingIconColor = palette.activeBase,
                 unfocusedLeadingIconColor = palette.textSecondary,
@@ -298,11 +305,7 @@ private fun HistoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .liquidGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                palette = palette,
-                shadowElevation = 1.dp,
-            )
+            .contentSolidSurface(shape = RoundedCornerShape(18.dp), palette = palette)
             .clickable(onClick = onPlay),
     ) {
         Row(

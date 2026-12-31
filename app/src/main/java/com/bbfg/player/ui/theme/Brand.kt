@@ -1,5 +1,7 @@
 package com.bbfg.player.ui.theme
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -88,14 +91,18 @@ fun BrandActionPill(
         contentColor != Color.Unspecified -> contentColor
         else -> palette.textPrimary
     }
+    // [2026-12-30] 内容层去玻璃化：操作胶囊使用干净的实色/轻轮廓表面，每个视图仅保留 1 个着色主操作
     Row(
         modifier = modifier
             .liquidGlassPressScale(interaction)
+            .clip(shape)
             .then(
                 if (highlighted) {
-                    Modifier.liquidGlassActivePill(shape = shape, palette = palette, shadowElevation = 2.dp)
+                    Modifier.background(palette.activeBase, shape)
                 } else {
-                    Modifier.liquidGlassSurface(shape = shape, palette = palette, shadowElevation = 1.dp)
+                    Modifier
+                        .background(palette.contentSurface, shape)
+                        .border(0.5.dp, palette.contentOutline, shape)
                 },
             )
             .clickable(
