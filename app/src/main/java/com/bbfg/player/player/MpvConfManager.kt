@@ -151,8 +151,9 @@ object MpvConfManager {
     }
 
     /** Collects user supplied http-header-fields from mpv.conf (comma separated). */
-    fun userHeaderFields(context: Context): String {
-        val text = read(context)
+    fun userHeaderFields(context: Context): String = userHeaderFields(read(context))
+
+    fun userHeaderFields(text: String): String {
         return text.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }

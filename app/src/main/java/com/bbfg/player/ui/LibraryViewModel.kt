@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Credentials
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
@@ -69,7 +68,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(LibraryUiState(gridMode = settings.libraryGridMode()))
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
 
-    private val dirCache = HashMap<String, DirCache>()
+    // [2027-01-01 优化 09] 目录缓存改为 LRU（最多 24 个目录），避免大量 WebDAV/本地目录占用内存
+    private val dirCache = object : LinkedHashMap<String, DirCache>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DirCache>?): Boolean =
+            size > 24
+    }
     private val crumbs = ArrayList<Pair<String, String>>()
     private var loadJob: Job? = null
     private var loadSeq = 0
@@ -148,17 +151,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private fun localRoot(key: String): LocalRoot? =
         settings.localRoots().firstOrNull { "l:${it.id}" == key }
 
-    fun headersForCurrent(): Map<String, String> {
+    suspend fun headersForCurrentAsync(): Map<String, String> {
         val key = _state.value.selectedKey ?: return emptyMap()
         if (kindOf(key) == SOURCE_LOCAL) return emptyMap()
-        val conn = webdavConn(key) ?: return emptyMap()
-        return headersFor(conn)
-    }
-
-    private fun headersFor(conn: WebDavConnection): Map<String, String> {
-        if (conn.anonymous || conn.username.isBlank()) return emptyMap()
-        val basic = Credentials.basic(conn.username, settings.passwordOf(conn), Charsets.UTF_8)
-        return mapOf("Authorization" to basic)
+        return settings.headersForSourceKeyAsync(key)
     }
 
     fun refresh() {

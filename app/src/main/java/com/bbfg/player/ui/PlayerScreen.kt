@@ -21,6 +21,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings as AndroidSettings
 import android.util.Rational
 import android.view.Surface
+import android.widget.Toast
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -28,6 +29,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -82,6 +90,7 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -152,8 +161,10 @@ import com.bbfg.player.data.PlaybackMode
 import com.bbfg.player.data.SettingsStore
 import com.bbfg.player.data.SkipScopeConfig
 import com.bbfg.player.player.MpvController
+import com.bbfg.player.player.PlayerPerformance
 import com.bbfg.player.player.PlayerRequest
 import com.bbfg.player.player.PlayerState
+import com.bbfg.player.share.VideoShare
 import com.bbfg.player.util.findSubtitlesFor
 import com.bbfg.player.util.formatTime
 import com.bbfg.player.util.isPlayableMedia
@@ -198,6 +209,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     BackHandler { onBack() }
 
     val initOk = remember { MpvController.ensureInit(context) }
+    // [2027-01-01 冷启动形变修复] 运行时配置（FrameGen/原生插值等）完成前不挂载 SurfaceView，
+    // 避免 surfaceCreated 的首次 load() 早于 setFrameGenRuntime 造成 awaitingLsfgReady 竞态。
+    var runtimeConfigured by remember { mutableStateOf(false) }
     var currentRequest by rememberSaveable(stateSaver = PlayerRequestSaver) {
         mutableStateOf(request)
     }
@@ -209,6 +223,19 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var controlsVisible by remember { mutableStateOf(false) }
     LaunchedEffect(controlsVisible) {
         MpvController.setControlsVisibleForPerf(controlsVisible)
+    }
+    // [2027-01-01 切集过渡体验] 切集期间用轻量渐变毛玻璃提示层替代死黑幕布
+    var episodeSwitching by remember { mutableStateOf(false) }
+    var manualTransitionActive by remember { mutableStateOf(false) }
+    val transitionVisible = manualTransitionActive || !state.firstFrameReady
+    LaunchedEffect(state.firstFrameReady) {
+        if (state.firstFrameReady) {
+            manualTransitionActive = false
+            if (episodeSwitching) {
+                delay(180)
+                episodeSwitching = false
+            }
+        }
     }
     var pendingResumeJob by remember { mutableStateOf<Job?>(null) }
     // [PATCH-02] UI 交互触发计数，每次操作递增以重置自动隐藏倒计时（播放 5 秒 / 暂停 10 秒）
@@ -271,6 +298,24 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             req.subtitles,
             startAt,
         )
+    }
+
+    // [2027-01-01 分享功能] 分享当前视频：网络链接只分享标题+脱敏链接，本地视频流式分享文件本身
+    fun shareCurrentVideo() {
+        val req = activeRequest
+        val requiresAuth = req.sourceKey.startsWith("w:") || req.headers.isNotEmpty()
+        val result = VideoShare.share(context, req.title, req.url, requiresAuth)
+        result.message?.let { msg ->
+            Toast.makeText(
+                context,
+                msg,
+                if (requiresAuth && result.outcome == VideoShare.Outcome.STARTED) {
+                    Toast.LENGTH_LONG
+                } else {
+                    Toast.LENGTH_SHORT
+                },
+            ).show()
+        }
     }
     val macros = remember { settings.macros() }
     var fg by remember { mutableStateOf(settings.frameGen()) }
@@ -368,25 +413,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
     }
 
-    val lsfgBaseFps: Double = when {
-        !state.lsfgActive -> state.containerFps
-        state.lsfgInputFps > 0.1 -> state.lsfgInputFps
-        state.containerFps > 0 -> state.containerFps
-        else -> 0.0
-    }
-    val presentFps: Double = when {
-        state.lsfgActive -> state.lsfgOutputFps
-        !fg.enabled -> state.estimatedFps
-        fg.fillDisplay -> {
-            if (state.displayFps > 0) state.displayFps else refreshRate.toDouble()
-        }
-        state.containerFps > 0 -> {
-            val target = state.containerFps * fg.multiplier
-            if (refreshRate > 0) minOf(target, refreshRate.toDouble()) else target
-        }
-        state.displayFps > 0 -> state.displayFps
-        else -> refreshRate.toDouble()
-    }
     var gestureHint by remember { mutableStateOf<String?>(null) }
     var hintJob by remember { mutableStateOf<Job?>(null) }
     var longPressActive by remember { mutableStateOf(false) }
@@ -493,14 +519,25 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     fun playEpisode(entry: MediaEntry, allEntries: List<MediaEntry> = siblings) {
+        // [2027-01-01 切集体验修复] 先隐藏 UI 与面板，等待淡出动画结束后再开始播放
+        val uiWasVisible = controlsVisible || sheet != PlayerSheet.None || unlockButtonVisible
+        pendingResumeJob?.cancel()
+        sheet = PlayerSheet.None
+        controlsVisible = false
+        unlockButtonVisible = false
         // [2026-12-29 起播闪烁修复] 单曲循环 / 仅一个视频 / 仍是当前 URL：不重新 loadfile，
         // 不重置宽高与重启 FXFG，直接 seek 到 0 续播。
         if (entry.url == activeRequest.url) {
-            pendingResumeJob?.cancel()
-            sheet = PlayerSheet.None
-            controlsVisible = false
-            MpvController.seekTo(0.0)
-            MpvController.setPause(false)
+            if (uiWasVisible) {
+                scope.launch {
+                    delay(160)
+                    MpvController.seekTo(0.0)
+                    MpvController.setPause(false)
+                }
+            } else {
+                MpvController.seekTo(0.0)
+                MpvController.setPause(false)
+            }
             return
         }
         // [T06] 播放列表 / 所有视频队列切集时保留 playlistId / fromAllVideos 语义
@@ -526,11 +563,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             fromAllVideos = activeRequest.fromAllVideos,
         )
         errorDismissed = false
-        // [2026-12-28] 切集时关闭所有侧边面板，避免跳过片头片尾等面板残留在新视频上
-        sheet = PlayerSheet.None
-        // [2026-12-29 S2] 切集起播前先隐藏 UI
-        pendingResumeJob?.cancel()
-        controlsVisible = false
+        // [2026-12-29 S2][2027-01-01 切集提速] 切集时先隐藏 UI 并立即拉起不透明过渡层；
+        // 过渡层已完整遮住旧画面，无需再串行等待 UI 淡出 160ms，load 立即开始以压缩真实等待。
+        episodeSwitching = true
+        if (uiWasVisible) manualTransitionActive = true
         currentRequest = nextReq
         loaded = true
         MpvController.load(
@@ -692,6 +728,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         if (savedFont > 0.0) MpvController.setSubFontSize(savedFont)
         if (settings.subPos() != 100) MpvController.setSubPos(settings.subPos())
         if (settings.subCodepage() != "auto") MpvController.setSubCodepage(settings.subCodepage())
+        runtimeConfigured = true
     }
 
     // [T08] 文件加载后重新应用持久化的字幕位置/编码（load 会重置 PlayerState）
@@ -731,6 +768,13 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     // [2026-12-28] 打开/切换视频时强制复位侧边面板；跳过片头片尾设置只能由用户手动点击入口打开
     LaunchedEffect(activeRequest.url) {
         if (sheet == PlayerSheet.SkipMarkers) sheet = PlayerSheet.None
+    }
+    // [2027-01-01 优化 04] 预热 WebDAV Authorization（Keystore 解密）到 IO，后续主线程读取缓存命中
+    LaunchedEffect(activeRequest.sourceKey) {
+        val key = activeRequest.sourceKey
+        if (key.startsWith("w:")) {
+            withContext(Dispatchers.IO) { settings.headersForSourceKey(key) }
+        }
     }
 
     LaunchedEffect(activeRequest.url, activeRequest.sourceKey) {
@@ -804,9 +848,11 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 wasPaused = s.paused
             }
         } finally {
-            val snapshotPosition = lastPosition
-            val snapshotDuration = lastDuration
-            val snapshotEof = lastEof
+            // [2027-01-01 优化 01] 退出/切集时读取实时精确进度，不再使用最多 5 秒前的循环采样
+            val snapshotPosition = MpvController.currentPositionSec()
+            val snapshotState = MpvController.state.value
+            val snapshotDuration = snapshotState.duration.takeIf { it > 0.0 } ?: lastDuration
+            val snapshotEof = snapshotState.eof
             withContext(NonCancellable + Dispatchers.IO) {
                 settings.updateHistoryPosition(
                     url,
@@ -1045,7 +1091,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         Modifier.fillMaxSize().background(Color.Black).clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
-        if (initOk) {
+        if (initOk && runtimeConfigured) {
             AndroidView(
                 factory = { ctx ->
                     val surfaceView = SurfaceView(ctx)
@@ -1108,7 +1154,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                             )
                         }
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            MpvController.detachSurface()
+                            // [2027-01-01 旋转修复] 旋转瞬时销毁 Surface 时保留 FXFG 管线，仅解绑输出窗口
+                            MpvController.onDisplaySurfaceDestroyed()
                         }
                     })
                     surfaceView
@@ -1129,11 +1176,12 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     // to make sure mpv/FXFG always recalculates the aspect.
                     .onSizeChanged { size ->
                         if (size.width > 0 && size.height > 0) {
-                            MpvController.updateSurfaceSize(size.width, size.height)
+                            // [2027-01-01 冷启动形变修复] Compose 真实布局尺寸单独记录，供严格布局门控使用
+                            MpvController.onSurfaceViewMeasured(size.width, size.height)
                         }
                     },
             )
-        } else {
+        } else if (!initOk) {
             Column(
                 Modifier.fillMaxSize().padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1149,11 +1197,14 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             }
         }
 
-        // [2026-12-29 起播闪烁第二次修复] 纯黑幕布：首帧几何与 SurfaceView 布局就绪前遮住形变过渡；
-        // 位于手势层与控制条之下，不拦截触摸事件，也不做任何动画避免额外闪烁。
-        if (!state.firstFrameReady) {
-            Box(Modifier.fillMaxSize().background(Color.Black))
-        }
+        // [2027-01-01 切集过渡体验] 轻盈深空渐变 + 毛玻璃胶囊提示，替代死黑等待；
+        // 仍位于手势层与控制条之下，不拦截触摸，不增加实际起播耗时。
+        PlayerTransitionOverlay(
+            visible = transitionVisible,
+            title = activeRequest.title,
+            nextEpisode = episodeSwitching,
+            modifier = Modifier.fillMaxSize(),
+        )
 
         Box(
             Modifier
@@ -1457,6 +1508,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 onFgChange = updateFg,
                 onMpvNativeChange = { setNativeInterpolation(it) },
                 onScreenshot = { takeScreenshot() },
+                onShare = { shareCurrentVideo() },
                 onRotate = {
                     val next = nextOrientation90(context, manualOrientation)
                     manualOrientation = next
@@ -1481,8 +1533,16 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     sheet = PlayerSheet.SkipMarkers
                     poke()
                 },
-                onPrevious = { queuePrev(); poke() },
-                onNext = { queueNext(); poke() },
+                onPrevious = {
+                    val before = currentRequest?.url
+                    queuePrev()
+                    if (currentRequest?.url == before) poke()
+                },
+                onNext = {
+                    val before = currentRequest?.url
+                    queueNext()
+                    if (currentRequest?.url == before) poke()
+                },
                 onOpenSheet = { sheet = it; poke() },
             )
         }
@@ -1523,7 +1583,13 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (state.playing) {
-                    FpsBadge(base = lsfgBaseFps, delivered = presentFps, compact = compactOverlay)
+                    FpsBadge(
+                        containerFps = state.containerFps,
+                        lsfgActive = state.lsfgActive,
+                        fg = fg,
+                        refreshRate = refreshRate.toDouble(),
+                        compact = compactOverlay,
+                    )
                 }
                 if (!pipActive) {
                     BatteryBadge(percent = batteryPercent, charging = batteryCharging, compact = compactOverlay)
@@ -1697,7 +1763,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     fg = fg,
                     mpvNativeInterpolation = mpvNativeInterpolation,
                     fpsOverlayEnabled = fpsOverlayEnabled,
-                    presentFps = presentFps,
+                    performanceFlow = MpvController.performance,
                     refreshRate = refreshRate.toDouble(),
                     sleepTimerMode = sleepTimerMode,
                     sleepRemainingSec = sleepRemainingSec,
@@ -1734,8 +1800,6 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     currentUrl = activeRequest.url,
                     onPick = { entry ->
                         playEpisode(entry)
-                        sheet = PlayerSheet.None
-                        poke()
                     },
                     onRemove = { entry ->
                         activeRequest.playlistId?.let { pid ->
@@ -2089,13 +2153,188 @@ private fun fpsOverlayAlignment(position: String): Alignment = when (position) {
     else -> Alignment.TopEnd
 }
 
+/**
+ * [2027-01-01 切集过渡体验] 切集等待期间的轻量过渡层：
+ * 深空渐变 + 柔和呼吸光晕 + 居中毛玻璃胶囊（三点加载动效/微提示）。
+ * 不改变底层解码与门控时序；系统关闭动画时全部瞬切，退出仅 140ms 淡出。
+ */
+@Composable
+private fun PlayerTransitionOverlay(
+    visible: Boolean,
+    title: String,
+    nextEpisode: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val reduceMotion = remember(context) {
+        runCatching {
+            AndroidSettings.Global.getFloat(
+                context.contentResolver,
+                AndroidSettings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(0)),
+        exit = fadeOut(tween(if (reduceMotion) 0 else 140)),
+    ) {
+        val palette = rememberLiquidGlassPalette(
+            player = true,
+            playerVariant = PlayerGlassVariant.ClearProminent,
+        )
+        // [2027-01-01 过渡进度条] 快速到 ~82% 后缓慢爬升至 ~94%，揭幕瞬间滑满 100% 并短促淡出
+        val progress = remember { Animatable(0f) }
+        LaunchedEffect(visible, reduceMotion) {
+            if (reduceMotion) {
+                progress.snapTo(1f)
+                return@LaunchedEffect
+            }
+            if (visible) {
+                progress.snapTo(0f)
+                progress.animateTo(0.82f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+                progress.animateTo(0.94f, animationSpec = tween(1400, easing = LinearOutSlowInEasing))
+            } else {
+                progress.animateTo(1f, animationSpec = tween(70, easing = LinearOutSlowInEasing))
+            }
+        }
+        val shownProgress = if (reduceMotion) 0.88f else progress.value
+        val glowAlpha = if (reduceMotion) {
+            0.14f
+        } else {
+            val transition = rememberInfiniteTransition(label = "switchGlow")
+            val value by transition.animateFloat(
+                initialValue = 0.10f,
+                targetValue = 0.20f,
+                animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+                label = "switchGlowAlpha",
+            )
+            value
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF0B101E), Color(0xFF111827)),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                Color(0xFF3B9BFF).copy(alpha = glowAlpha),
+                                Color(0xFF9B7BFF).copy(alpha = glowAlpha * 0.45f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        palette = palette,
+                        borderWidth = 1.dp,
+                    )
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(min = 220.dp, max = 280.dp),
+                ) {
+                    Text(
+                        text = if (nextEpisode) "正在准备下一集" else "正在准备播放",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    if (title.isNotBlank()) {
+                        Text(
+                            text = title,
+                            color = Color.White.copy(alpha = 0.72f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 244.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(shownProgress.coerceIn(0.04f, 1f))
+                                .height(4.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFF9BDCFF), Color(0xFF3B9BFF)),
+                                    ),
+                                    RoundedCornerShape(50),
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun computeBaseFps(
+    containerFps: Double,
+    lsfgActive: Boolean,
+    perf: PlayerPerformance,
+): Double = when {
+    !lsfgActive -> containerFps
+    perf.lsfgInputFps > 0.1 -> perf.lsfgInputFps
+    containerFps > 0 -> containerFps
+    else -> 0.0
+}
+
+private fun computePresentFps(
+    containerFps: Double,
+    lsfgActive: Boolean,
+    fg: FrameGenConfig,
+    refreshRate: Double,
+    perf: PlayerPerformance,
+): Double = when {
+    lsfgActive -> perf.lsfgOutputFps
+    !fg.enabled -> perf.estimatedFps
+    fg.fillDisplay -> {
+        if (perf.displayFps > 0) perf.displayFps else refreshRate
+    }
+    containerFps > 0 -> {
+        val target = containerFps * fg.multiplier
+        if (refreshRate > 0) minOf(target, refreshRate) else target
+    }
+    perf.displayFps > 0 -> perf.displayFps
+    else -> refreshRate
+}
+
 @Composable
 private fun FpsBadge(
-    base: Double,
-    delivered: Double,
+    containerFps: Double,
+    lsfgActive: Boolean,
+    fg: FrameGenConfig,
+    refreshRate: Double,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
+    // [2027-01-01 优化 03] 仅帧率胶囊订阅高频性能流，性能统计更新不触发整页重组
+    val perf by MpvController.performance.collectAsStateWithLifecycle()
+    val base = computeBaseFps(containerFps, lsfgActive, perf)
+    val delivered = computePresentFps(containerFps, lsfgActive, fg, refreshRate, perf)
     val source = base.roundToInt()
     val output = delivered.roundToInt()
     if (source <= 0 && output <= 0) return
@@ -2201,6 +2440,7 @@ private fun PlayerControls(
     onFgChange: (FrameGenConfig) -> Unit,
     onMpvNativeChange: (Boolean) -> Unit,
     onScreenshot: () -> Unit,
+    onShare: () -> Unit,
     onRotate: () -> Unit,
     hasPrevious: Boolean,
     hasNext: Boolean,
@@ -2506,7 +2746,7 @@ private fun PlayerControls(
                             onClick = { onOpenSheet(PlayerSheet.Audio) },
                             compact = compactControls,
                         )
-                        // [2026-12-29] 画中画倒数第二、截图最后
+                        // [2026-12-29] 画中画
                         PlayerActionChip(
                             text = "画中画",
                             icon = Icons.Rounded.PictureInPictureAlt,
@@ -2518,6 +2758,13 @@ private fun PlayerControls(
                             text = "截图",
                             icon = Icons.Rounded.PhotoCamera,
                             onClick = onScreenshot,
+                            compact = compactControls,
+                        )
+                        // [2027-01-01 分享功能] 分享当前视频，固定在该行最右侧
+                        PlayerActionChip(
+                            text = "分享",
+                            icon = Icons.Rounded.Share,
+                            onClick = onShare,
                             compact = compactControls,
                         )
                     }
@@ -3402,7 +3649,7 @@ private fun MoreSheet(
     fg: FrameGenConfig,
     mpvNativeInterpolation: Boolean,
     fpsOverlayEnabled: Boolean,
-    presentFps: Double,
+    performanceFlow: StateFlow<PlayerPerformance>,
     refreshRate: Double,
     sleepTimerMode: String,
     sleepRemainingSec: Int,
@@ -3418,6 +3665,8 @@ private fun MoreSheet(
     onFramePrev: () -> Unit,
     onFrameNext: () -> Unit,
 ) {
+    val perf by performanceFlow.collectAsStateWithLifecycle()
+    val presentFps = computePresentFps(state.containerFps, state.lsfgActive, fg, refreshRate, perf)
     Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
         // [2026-12-28 P1] 常用交互设置优先展示，只读的「播放信息」整体移至面板底部。
         // [T07] 画面比例切换
@@ -3725,11 +3974,11 @@ private fun MoreSheet(
         Spacer(Modifier.height(8.dp))
         InfoLine("分辨率", if (state.videoWidth > 0) "${state.videoWidth}×${state.videoHeight}" else "—")
         InfoLine("源帧率", if (state.containerFps > 0) "%.2f fps".format(state.containerFps) else "—")
-        InfoLine("解码估计帧率", if (state.estimatedFps > 0) "%.2f fps".format(state.estimatedFps) else "—")
-        InfoLine("mpv 显示帧率", if (state.displayFps > 0) "%.2f fps".format(state.displayFps) else "—")
+        InfoLine("解码估计帧率", if (perf.estimatedFps > 0) "%.2f fps".format(perf.estimatedFps) else "—")
+        InfoLine("mpv 显示帧率", if (perf.displayFps > 0) "%.2f fps".format(perf.displayFps) else "—")
         InfoLine(
             "估算显示帧率",
-            if (state.estimatedDisplayFps > 0) "%.2f fps".format(state.estimatedDisplayFps) else "—",
+            if (perf.estimatedDisplayFps > 0) "%.2f fps".format(perf.estimatedDisplayFps) else "—",
         )
         InfoLine("手机刷新率", if (refreshRate > 0) "%.2f Hz".format(refreshRate) else "—")
         InfoLine(
@@ -3748,20 +3997,20 @@ private fun MoreSheet(
             InfoLine("温控降级", "已开启（性能着色器 + 半分辨率光流，最高 2×）")
         }
         if (state.lsfgActive) {
-            InfoLine("FXFG 输入帧率", "%.2f fps".format(state.lsfgInputFps))
-            InfoLine("FXFG 生成帧率", "%.2f fps".format(state.lsfgGeneratedFps))
-            InfoLine("FXFG 输出帧率", "%.2f fps".format(state.lsfgOutputFps))
-            InfoLine("FXFG 平均延迟", "%.2f ms".format(state.lsfgLatencyMs))
-            if (state.lsfgFlowMs > 0.0 || state.lsfgFusionMs > 0.0) {
-                InfoLine("GPU 光流耗时", "%.2f ms".format(state.lsfgFlowMs))
-                InfoLine("GPU 融合耗时", "%.2f ms".format(state.lsfgFusionMs))
+            InfoLine("FXFG 输入帧率", "%.2f fps".format(perf.lsfgInputFps))
+            InfoLine("FXFG 生成帧率", "%.2f fps".format(perf.lsfgGeneratedFps))
+            InfoLine("FXFG 输出帧率", "%.2f fps".format(perf.lsfgOutputFps))
+            InfoLine("FXFG 平均延迟", "%.2f ms".format(perf.lsfgLatencyMs))
+            if (perf.lsfgFlowMs > 0.0 || perf.lsfgFusionMs > 0.0) {
+                InfoLine("GPU 光流耗时", "%.2f ms".format(perf.lsfgFlowMs))
+                InfoLine("GPU 融合耗时", "%.2f ms".format(perf.lsfgFusionMs))
             }
         } else {
             InfoLine("呈现帧率（估算）", if (presentFps > 0) "%.2f fps".format(presentFps) else "—")
         }
-        InfoLine("解码丢帧", state.droppedFrames.toString())
-        InfoLine("渲染丢帧", state.voDropFrames.toString())
-        InfoLine("错时帧", state.mistimedFrames.toString())
+        InfoLine("解码丢帧", perf.droppedFrames.toString())
+        InfoLine("渲染丢帧", perf.voDropFrames.toString())
+        InfoLine("错时帧", perf.mistimedFrames.toString())
         InfoLine("速度", "%.2g×".format(state.speed))
         Spacer(Modifier.height(6.dp))
         Text(

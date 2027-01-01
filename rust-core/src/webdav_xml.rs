@@ -3,10 +3,8 @@
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use serde::Serialize;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DavEntry {
     pub href: String,
     pub display_name: Option<String>,

@@ -149,6 +149,7 @@ Write-Host "[build] log        = $logFile"
 
 # [2027-01-01 优化 01] 打包类任务自动尝试构建 Rust 核心库；缺 NDK/cargo 时保留 Kotlin 自动回退，不阻塞构建
 $isPackageTask = $taskList | Where-Object { $_ -match '^(assemble|bundle|package)' }
+$rustBuilt = $false
 if ($isPackageTask -and -not $SkipRust) {
     $rustScript = Join-Path $RepoRoot 'scripts\build-rust.ps1'
     if (Test-Path -LiteralPath $rustScript) {
@@ -156,6 +157,7 @@ if ($isPackageTask -and -not $SkipRust) {
         & pwsh -NoProfile -File $rustScript -RepoRoot $RepoRoot
         $rustExit = $LASTEXITCODE
         if ($rustExit -eq 0) {
+            $rustBuilt = $true
             Write-Host '[build] Rust 核心库构建完成，将打包 libbbfg_core.so'
         } elseif ($rustExit -eq 2 -or $rustExit -eq 3) {
             Write-Host "[build] Rust 核心库未构建 (exit=$rustExit)，保留 Kotlin 自动回退实现"
@@ -179,7 +181,8 @@ if ($code -ne 0) {
     exit $code
 }
 
-# 打印产物位置
+# [2027-01-01 优化 11] 打印产物位置、断言 Rust 库已打入 APK，并归档 Release mapping
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 foreach ($apk in @(
     (Join-Path $RepoRoot 'app\build\outputs\apk\debug\app-debug.apk'),
     (Join-Path $RepoRoot 'app\build\outputs\apk\release\app-release.apk')
@@ -187,6 +190,29 @@ foreach ($apk in @(
     if (Test-Path $apk) {
         $item = Get-Item $apk
         Write-Host ("[build] APK: {0} ({1:N2} MB)" -f $item.FullName, ($item.Length / 1MB))
+        if ($isPackageTask) {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($apk)
+            try {
+                $entry = $zip.Entries | Where-Object { $_.FullName -eq 'lib/arm64-v8a/libbbfg_core.so' } | Select-Object -First 1
+            } finally {
+                $zip.Dispose()
+            }
+            if ($entry) {
+                Write-Host ("[build] APK 校验通过: 包含 lib/arm64-v8a/libbbfg_core.so ({0:N0} bytes)" -f $entry.Length)
+            } elseif ($SkipRust -or -not $rustBuilt) {
+                Write-Host '[build] WARN: APK 未包含 libbbfg_core.so（Kotlin 回退构建）'
+            } else {
+                Write-Host '[build] ERROR: APK 缺少 lib/arm64-v8a/libbbfg_core.so，构建产物不完整'
+                exit 5
+            }
+        }
     }
+}
+
+$mappingPath = Join-Path $RepoRoot 'app\build\outputs\mapping\release\mapping.txt'
+if (($taskList | Where-Object { $_ -match 'assembleRelease|bundleRelease' }) -and (Test-Path -LiteralPath $mappingPath)) {
+    $mappingDst = Join-Path $LogDir ("mapping-release-{0}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    Copy-Item -LiteralPath $mappingPath -Destination $mappingDst -Force
+    Write-Host "[build] mapping 已归档: $mappingDst"
 }
 Write-Host "[build] SUCCESS ($Task)"

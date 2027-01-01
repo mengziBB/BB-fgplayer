@@ -1,7 +1,6 @@
 package com.bbfg.player.nativecore
 
 import com.bbfg.player.util.DiagLog
-import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -12,21 +11,31 @@ import java.util.concurrent.atomic.AtomicInteger
  *   由调用方无感回退到原有 Kotlin 实现。
  */
 object RustCoreBridge {
-    private val loaded: Boolean by lazy {
-        runCatching {
-            System.loadLibrary("bbfg_core")
-        }.onSuccess {
-            DiagLog.log("rust-core", "libbbfg_core.so loaded")
-        }.onFailure { t ->
-            DiagLog.log(
-                "rust-core",
-                "libbbfg_core.so unavailable, fallback to Kotlin: ${t.javaClass.simpleName}: ${t.message}",
-            )
-        }.isSuccess
+    // [2027-01-01 优化 06] 显式 volatile 可用性缓存：热路径只需一次 volatile 读取，避免 lazy 每次同步检查
+    @Volatile
+    private var loadState: Boolean? = null
+
+    private fun ensureLoaded(): Boolean {
+        loadState?.let { return it }
+        synchronized(this) {
+            loadState?.let { return it }
+            val ok = runCatching {
+                System.loadLibrary("bbfg_core")
+            }.onSuccess {
+                DiagLog.log("rust-core", "libbbfg_core.so loaded")
+            }.onFailure { t ->
+                DiagLog.log(
+                    "rust-core",
+                    "libbbfg_core.so unavailable, fallback to Kotlin: ${t.javaClass.simpleName}: ${t.message}",
+                )
+            }.isSuccess
+            loadState = ok
+            return ok
+        }
     }
 
     val isAvailable: Boolean
-        get() = loaded
+        get() = ensureLoaded()
 
     @JvmStatic
     private external fun nativeParseMpvCommand(line: String): Array<String>?
@@ -44,7 +53,7 @@ object RustCoreBridge {
     private external fun nativeParentPath(path: String): String?
 
     @JvmStatic
-    private external fun nativeParseWebDavXml(xml: String): String?
+    private external fun nativeParseWebDavXml(xml: String): Array<String>?
 
     // [2027-01-01 优化 13] 每种操作各自限次记录（最多 3 次），避免一次失败后其他操作无声失败
     private val opErrorCounts = ConcurrentHashMap<String, AtomicInteger>()
@@ -60,7 +69,7 @@ object RustCoreBridge {
     }
 
     fun parseMpvCommand(line: String): List<String>? {
-        if (!loaded) return null
+        if (!isAvailable) return null
         return try {
             nativeParseMpvCommand(line)?.toList()
         } catch (t: Throwable) {
@@ -70,7 +79,7 @@ object RustCoreBridge {
     }
 
     fun formatTime(seconds: Double): String? {
-        if (!loaded) return null
+        if (!isAvailable) return null
         return try {
             nativeFormatTime(seconds)
         } catch (t: Throwable) {
@@ -80,7 +89,7 @@ object RustCoreBridge {
     }
 
     fun naturalCompare(a: String, b: String): Int? {
-        if (!loaded) return null
+        if (!isAvailable) return null
         return try {
             val result = nativeNaturalCompare(a, b)
             if (result == Int.MIN_VALUE) null else result
@@ -91,7 +100,7 @@ object RustCoreBridge {
     }
 
     fun normalizePath(path: String): String? {
-        if (!loaded) return null
+        if (!isAvailable) return null
         return try {
             nativeNormalizePath(path)
         } catch (t: Throwable) {
@@ -101,7 +110,7 @@ object RustCoreBridge {
     }
 
     fun parentPath(path: String): String? {
-        if (!loaded) return null
+        if (!isAvailable) return null
         return try {
             nativeParentPath(path)
         } catch (t: Throwable) {
@@ -119,29 +128,25 @@ object RustCoreBridge {
     )
 
     fun parseWebDavXml(xml: String): List<WebDavRustEntry>? {
-        if (!loaded) return null
-        val json = try {
+        if (!isAvailable) return null
+        val rows = try {
             nativeParseWebDavXml(xml) ?: return null
         } catch (t: Throwable) {
             logNativeError("parseWebDavXml", t)
             return null
         }
+        // [2027-01-01 优化 07] Rust 直接返回 NUL 分隔字段数组，避免 JSON 二次解析
         return runCatching {
-            val arr = JSONArray(json)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
+            rows.map { row ->
+                val parts = row.split('\u0000', limit = 5)
                 WebDavRustEntry(
-                    href = o.optString("href", ""),
-                    displayName = if (o.has("displayName") && !o.isNull("displayName")) {
-                        o.optString("displayName", "")
-                    } else {
-                        null
-                    },
-                    size = o.optLong("size", 0L),
-                    isDirectory = o.optBoolean("isDirectory", false),
-                    lastModified = o.optString("lastModified", ""),
+                    href = parts.getOrElse(0) { "" },
+                    displayName = parts.getOrNull(1)?.takeIf { it.isNotEmpty() },
+                    size = parts.getOrNull(2)?.toLongOrNull() ?: 0L,
+                    isDirectory = parts.getOrNull(3) == "1",
+                    lastModified = parts.getOrElse(4) { "" },
                 )
             }
-        }.onFailure { logNativeError("parseWebDavXml.json", it) }.getOrNull()
+        }.onFailure { logNativeError("parseWebDavXml.decode", it) }.getOrNull()
     }
 }

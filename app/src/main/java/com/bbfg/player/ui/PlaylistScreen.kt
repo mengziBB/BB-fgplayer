@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,7 @@ import com.bbfg.player.ui.theme.contentSolidSurface
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatSize
 import com.bbfg.player.util.formatTime
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -112,14 +114,22 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
         }
     }
 
-    fun requestFor(item: PlaylistItem, playlistId: String): PlayerRequest = PlayerRequest(
-        title = item.title,
-        url = item.url,
-        headers = store.headersForSourceKey(item.sourceKey),
-        subtitles = emptyList(),
-        sourceKey = item.sourceKey,
-        playlistId = playlistId,
-    )
+    val scope = rememberCoroutineScope()
+    fun launchPlay(item: PlaylistItem, playlistId: String) {
+        scope.launch {
+            val headers = store.headersForSourceKeyAsync(item.sourceKey)
+            onPlay(
+                PlayerRequest(
+                    title = item.title,
+                    url = item.url,
+                    headers = headers,
+                    subtitles = emptyList(),
+                    sourceKey = item.sourceKey,
+                    playlistId = playlistId,
+                ),
+            )
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -286,7 +296,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                     val first = selected.items.firstOrNull()
                     if (first != null) {
                         store.setPlaybackMode(PlaybackMode.SEQUENTIAL)
-                        onPlay(requestFor(first, selected.id))
+                        launchPlay(first, selected.id)
                     }
                 },
                 containerColor = scheme.primary,
@@ -300,7 +310,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                     val pick = selected.items.randomOrNull()
                     if (pick != null) {
                         store.setPlaybackMode(PlaybackMode.SHUFFLE)
-                        onPlay(requestFor(pick, selected.id))
+                        launchPlay(pick, selected.id)
                     }
                 },
             )
@@ -380,7 +390,7 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                                 if (multiSelectMode) {
                                     toggleSelect()
                                 } else {
-                                    onPlay(requestFor(item, selected.id))
+                                    launchPlay(item, selected.id)
                                 }
                             },
                     ) {

@@ -108,6 +108,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -240,6 +241,17 @@ fun LibraryScreen(
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
+            navigationIcon = {
+                // [2027-01-01 优化 02] 固定顶栏返回箭头：长列表滚动后返回按钮始终可见
+                if (!multiSelectMode && state.crumbTitles.size > 1) {
+                    IconButton(onClick = { vm.goBack() }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回上级目录",
+                        )
+                    }
+                }
+            },
             title = {
                 Text(
                     if (multiSelectMode) "已选 ${selectedUrls.size} 项" else "媒体库",
@@ -357,16 +369,19 @@ fun LibraryScreen(
                 onQueryChange = { vm.setQuery(it) },
                 onBack = { vm.goBack() },
                 onPlayResume = { h ->
-                    onPlay(
-                        PlayerRequest(
-                            title = h.title,
-                            url = h.url,
-                            headers = store.headersForSourceKey(h.sourceKey),
-                            subtitles = emptyList(),
-                            sourceKey = h.sourceKey,
-                            startPosition = h.position,
-                        ),
-                    )
+                    scope.launch {
+                        val headers = store.headersForSourceKeyAsync(h.sourceKey)
+                        onPlay(
+                            PlayerRequest(
+                                title = h.title,
+                                url = h.url,
+                                headers = headers,
+                                subtitles = emptyList(),
+                                sourceKey = h.sourceKey,
+                                startPosition = h.position,
+                            ),
+                        )
+                    }
                 },
                 onAddAllToPlaylist = {
                     val items = state.entries
@@ -400,16 +415,19 @@ fun LibraryScreen(
                         Toast.makeText(context, "当前没有可播放的视频", Toast.LENGTH_SHORT).show()
                     } else {
                         store.setPlaybackMode(PlaybackMode.SHUFFLE)
-                        onPlay(
-                            PlayerRequest(
-                                title = pick.name,
-                                url = pick.url,
-                                headers = vm.headersForCurrent(),
-                                subtitles = findSubtitlesFor(pick, state.rawEntries),
-                                sourceKey = state.selectedKey.orEmpty(),
-                                fromAllVideos = true,
-                            ),
-                        )
+                        scope.launch {
+                            val headers = vm.headersForCurrentAsync()
+                            onPlay(
+                                PlayerRequest(
+                                    title = pick.name,
+                                    url = pick.url,
+                                    headers = headers,
+                                    subtitles = findSubtitlesFor(pick, state.rawEntries),
+                                    sourceKey = state.selectedKey.orEmpty(),
+                                    fromAllVideos = true,
+                                ),
+                            )
+                        }
                     }
                 },
                 onRetry = { vm.refresh() },
@@ -422,16 +440,19 @@ fun LibraryScreen(
             } else if (entry.isDirectory) {
                 vm.openDirectory(entry)
             } else if (isPlayableMedia(entry.name)) {
-                onPlay(
-                    PlayerRequest(
-                        title = entry.name,
-                        url = entry.url,
-                        headers = vm.headersForCurrent(),
-                        subtitles = findSubtitlesFor(entry, state.rawEntries),
-                        sourceKey = state.selectedKey ?: "",
-                        fromAllVideos = inAllVideos,
-                    ),
-                )
+                scope.launch {
+                    val headers = vm.headersForCurrentAsync()
+                    onPlay(
+                        PlayerRequest(
+                            title = entry.name,
+                            url = entry.url,
+                            headers = headers,
+                            subtitles = findSubtitlesFor(entry, state.rawEntries),
+                            sourceKey = state.selectedKey ?: "",
+                            fromAllVideos = inAllVideos,
+                        ),
+                    )
+                }
             }
         }
         val longPressFor: (MediaEntry) -> (() -> Unit)? = { entry ->
@@ -1260,8 +1281,9 @@ private fun VideoThumbnailBox(
 ) {
     val context = LocalContext.current
     // [2027-01-01 优化 10] 低内存设备/旧系统跳过 RenderEffect 模糊填充，降低列表滚动 GPU 压力
-    val allowBlur = remember {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val allowBlur = remember(screenWidthDp) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || screenWidthDp < 600) {
             false
         } else {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -1392,13 +1414,16 @@ private fun MediaGridCard(
         if (entry.isDirectory) {
             // [2026-12-28] 文件夹改为与视频卡片一致的 1:1 预览区 + 两行标题 + 元信息，
             // 所有卡片高度统一；渐变底色让媒体库更清新有活力。
+            val folderGradient = remember(entry.url) {
+                Brush.linearGradient(BrandColors.folderGradient(entry.url))
+            }
             Column(Modifier.padding(cardPadding)) {
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(BrandColors.folderGradient(entry.url))),
+                        .background(folderGradient),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(

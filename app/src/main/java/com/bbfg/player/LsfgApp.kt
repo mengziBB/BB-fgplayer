@@ -3,8 +3,6 @@ package com.bbfg.player
 import android.app.Application
 import com.lsfg.android.session.NativeBridge
 import com.bbfg.player.data.SettingsStore
-import com.bbfg.player.player.MpvConfManager
-import com.bbfg.player.player.MpvFontConfig
 import com.bbfg.player.util.DiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,20 +30,17 @@ class LsfgApp : Application() {
         }.onFailure {
             DiagLog.log("app", "native FXFG crash reporter 初始化失败: ${it.message}")
         }
-        // Seed default macros on first run.
-        runCatching { settings.macros() }
         // Publish initial theme state for the Compose tree.
         runCatching {
             com.bbfg.player.ui.ThemeState.dynamic.value = settings.dynamicColor()
             com.bbfg.player.ui.ThemeState.darkMode.value = settings.darkMode()
         }
-        // Make sure an editable mpv.conf exists before the core starts.
-        runCatching { MpvConfManager.ensureDefault(this) }
-        // libass needs an explicit fontconfig file on Android; otherwise all
-        // OSD text (show-text, stats, macro output) renders without glyphs.
-        MpvFontConfig.ensure(this)
-        // [2027-01-01 优化 12] 解压 Anime4K 着色器放后台执行，避免 Application.onCreate 阻塞主线程
+        // [2027-01-01 优化 10] 默认宏种子、Anime4K 解压放后台执行，避免 Application.onCreate 阻塞主线程；
+        // mpv.conf/fonts.conf 在 MpvController.ensureInit() 创建 libmpv 前按需准备，不重复读写。
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { settings.macros() }.onFailure {
+                DiagLog.log("app", "初始化默认宏失败: ${it.message}")
+            }
             runCatching { extractShaders() }.onFailure {
                 DiagLog.log("shader", "Anime4K 着色器准备失败: ${it.message}")
             }

@@ -18,6 +18,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.PixelCopy
 import android.view.Surface
 import androidx.core.content.ContextCompat
@@ -56,6 +57,26 @@ object MpvController {
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
+    // [2027-01-01 优化 03] 高频性能统计独立流：不再写入 PlayerState，避免每秒整页重组
+    private val _performance = MutableStateFlow(PlayerPerformance())
+    val performance: StateFlow<PlayerPerformance> = _performance.asStateFlow()
+
+    private fun resetPerformance() {
+        _performance.value = PlayerPerformance()
+    }
+
+    private fun clearLsfgPerformance() {
+        _performance.update {
+            it.copy(
+                lsfgInputFps = 0.0,
+                lsfgGeneratedFps = 0.0,
+                lsfgOutputFps = 0.0,
+                lsfgLatencyMs = 0.0,
+                lsfgFlowMs = 0.0,
+                lsfgFusionMs = 0.0,
+            )
+        }
+    }
     // [2027-01-01 P0-2] 独立轻量进度流：仅进度条/当前时间订阅，避免 time-pos 高频触发整页重组
     private val _positionFlow = MutableStateFlow(0.0)
     val positionFlow: StateFlow<Double> = _positionFlow.asStateFlow()
@@ -88,6 +109,7 @@ object MpvController {
     private val mpvCore: MPVLib
         get() = requireNotNull(mpv) { "libmpv core is not created" }
     private var pendingSubtitles: List<SubtitleTrack> = emptyList()
+    private var cachedUserHeaderFields: String = ""
     private val observed = HashSet<String>()
 
     @Volatile
@@ -146,7 +168,42 @@ object MpvController {
     @Volatile private var lsfgHeight = 0
     private var lsfgMultiplier = 0
     private var lsfgAttemptKey = ""
+    // [2027-01-01 同规格切集复用] 不含 display 尺寸的复用 key / 切集管线状态
+    private var lsfgReuseKey = ""
+    // 复用期间保持旧 FXFG 捕获尺寸（新片源由 mpv 拉伸填入旧捕获面，输出端再还原正确比例）
+    private var lsfgReuseCaptureHold = false
+    // 复用切集期间临时解绑 FXFG 输出窗口：旧集 present 队列立即被丢弃，避免等待 40~80ms 排空
+    private var reuseOutputDetached = false
+    // [2027-01-01 冷启动提速] 首次播放几何防抖期间提前预热 FXFG，与 180ms 稳定等待重叠
+    private var speculativeCaptureW = 0
+    private var speculativeCaptureH = 0
+    private var reusePipelineEligible = false
+    @Volatile private var reusePipelineSelected = false
+    @Volatile private var dropCaptureFrames = false
+    @Volatile private var reuseRevealPending = false
+    private var reuseRevealScheduled = false
+    private var reuseGateReleasePending = false
+    private var reuseBaselinePosted = 0L
+    private val reuseNewFrameCount = AtomicInteger()
+    @Volatile private var reuseNeedsReset = false
+    private var syntheticTsOffsetNs = 0L
+    private var lastPushedTsNs = 0L
+    private var reuseWatchdogRunnable: Runnable? = null
+    private var revealVsyncCallback: Choreographer.FrameCallback? = null
+    private var reuseDrainAttempt = 0
+    private var reuseDrainLastPosted = -1L
+    private var reuseDrainStable = 0
+    // [2027-01-01 switch-perf] 切集毫秒级阶段日志
+    @Volatile private var switchStartAtMs = 0L
+    @Volatile private var switchFileLoadedAtMs = -1L
+    @Volatile private var switchGeomAtMs = -1L
+    @Volatile private var switchDecisionAtMs = -1L
+    @Volatile private var switchFirstNewFrameAtMs = -1L
+    private var switchMode = "rebuild"
+    private var switchReason = ""
+    private var switchKey = ""
     @Volatile private var videoLoaded = false
+    private var videoFileLoaded = false
     @Volatile private var pendingLsfgCommit: (() -> Unit)? = null
     private var pendingStartPosition = 0.0
     private var lastStats: LsfgFramegen.Stats? = null
@@ -166,6 +223,17 @@ object MpvController {
     private var loadGeneration = 0
     private var firstFrameGateTimeoutRunnable: Runnable? = null
     private var fileLoadedCommitRunnable: Runnable? = null
+    // [2027-01-01 闪烁修复] 黑幕解除与恢复播放解耦：先恢复解码/FXFG 首帧，确认真正出帧后再揭幕
+    private var awaitingVisibleFrame = false
+    private var firstFrameGateReleased = false
+    // [2027-01-01 冷启动修复] 进程启动后是否已成功呈现过任一视频帧；首次播放使用更宽容门控
+    private var firstVideoFramePresented = false
+    // [2027-01-01 冷启动形变修复] 仅记录 Compose/AndroidView 真实 onSizeChanged 的测量尺寸，
+    // 不再用 SurfaceHolder.surfaceFrame 之类的旧尺寸提前解除布局门控。
+    private var measuredSurfaceWidth = 0
+    private var measuredSurfaceHeight = 0
+    private var revealFirstFrameRunnable: Runnable? = null
+    private var revealFallbackRunnable: Runnable? = null
     private val refreshTracksRunnable = Runnable { refreshTracks() }
     // 只有新文件触发 FILE_LOADED / VIDEO_RECONFIG 后的几何才允许解除门控，避免旧 pending 误放行
     private var geometrySyncSeenForLoad = false
@@ -200,10 +268,15 @@ object MpvController {
                     val generated = (snap.generated - prev.generated).coerceAtLeast(0L)
                     val input = (posted - generated).coerceAtLeast(0L)
                     _state.update {
-                        it.copy(
+                        if (it.lsfgActive && !it.lsfgStarting && it.lsfgMultiplier == lsfgMultiplier) it
+                        else it.copy(
                             lsfgActive = true,
                             lsfgStarting = false,
                             lsfgMultiplier = lsfgMultiplier,
+                        )
+                    }
+                    _performance.update {
+                        it.copy(
                             lsfgInputFps = input / seconds,
                             lsfgGeneratedFps = generated / seconds,
                             lsfgOutputFps = posted / seconds,
@@ -265,6 +338,7 @@ object MpvController {
             // User editable config (loaded by libmpv because config=yes).
             MpvConfManager.ensureDefault(app)
             val conf = MpvConfManager.read(app)
+            cachedUserHeaderFields = MpvConfManager.userHeaderFields(conf)
             val mpvDir = File(app.filesDir, "mpv").apply { mkdirs() }
 
             MpvFontConfig.ensure(app)
@@ -422,10 +496,15 @@ object MpvController {
         if (surfaceChanged && lsfgActive && surface.isValid) {
             displayWidth = newW
             displayHeight = newH
-            val (capW, capH) = captureSize()
+            if (reuseOutputDetached) {
+                // 复用切集期间输出主动解绑，保留新 Surface 尺寸，等新集首帧前统一重绑
+                maybeCompleteSurfaceLayout()
+                return
+            }
+            val (capW, capH) = captureSizeForOutput()
             if (capW == lsfgWidth && capH == lsfgHeight) {
                 if (hotRebindOutputSurface(surface, newW, newH, sameSurface = false, capW = capW, capH = capH)) {
-                    maybeCompleteSurfaceLayout(newW, newH)
+                    maybeCompleteSurfaceLayout()
                     return
                 }
             }
@@ -445,7 +524,7 @@ object MpvController {
         // binding for a full restart path.
         if (surfaceChanged) lsfgAttemptKey = ""
         applyFrameGenOutput(force = true)
-        maybeCompleteSurfaceLayout(newW, newH)
+        maybeCompleteSurfaceLayout()
     }
 
     /** [2026-12-29 旋转黑屏修复] 仅调用原生 setOutputSurface 热更新输出 swapchain，保留 FXFG 流与捕获线程。 */
@@ -485,6 +564,17 @@ object MpvController {
     }
 
     /**
+     * [2027-01-01 冷启动形变修复] Compose 侧 onSizeChanged 的真实布局尺寸入口。
+     * 只有这里写入的 measuredSurfaceWidth/Height 才可用于解除首帧布局门控。
+     */
+    fun onSurfaceViewMeasured(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        measuredSurfaceWidth = width
+        measuredSurfaceHeight = height
+        updateSurfaceSize(width, height)
+    }
+
+    /**
      * libmpv's android gpu-context keeps its own swapchain size. Without
      * updating `android-surface-size` after rotation, the EGL surface keeps the
      * old (e.g. portrait) width/stride while the window is landscape, which
@@ -511,13 +601,17 @@ object MpvController {
             if (sizeChanged) {
                 displayWidth = width
                 displayHeight = height
+                // 启动过程中布局尺寸变化时同步刷新 attemptKey，避免 VR 就绪后因 display 尺寸变化被误判为需要重建
+                if (lsfgWidth > 0 && lsfgHeight > 0) {
+                    lsfgAttemptKey = framegenKey(lsfgMultiplier.coerceAtLeast(2), lsfgWidth, lsfgHeight)
+                }
                 DiagLog.log(
                     "surface",
                     "hotRebind=false lsfgStarting resize display=${oldW}x$oldH->${width}x$height " +
                         "capture=${lsfgWidth}x$lsfgHeight (skip restart)",
                 )
             }
-            maybeCompleteSurfaceLayout(width, height)
+            maybeCompleteSurfaceLayout()
             return
         }
 
@@ -527,19 +621,35 @@ object MpvController {
             if (!sizeChanged) {
                 DiagLog.log("surface", "skip duplicate FXFG resize (same size)")
                 // [2026-12-29 起播闪烁第二次修复] 输出配置已匹配目标尺寸，检查是否可以撤除幕布
-                maybeCompleteSurfaceLayout(width, height)
+                maybeCompleteSurfaceLayout()
                 return
             }
             displayWidth = width
             displayHeight = height
             deviceRefreshRate = readRefreshRate()
             lastSurfaceFrameRate = -1.0
+            if (reuseOutputDetached) {
+                if (lsfgWidth > 0 && lsfgHeight > 0) {
+                    lsfgAttemptKey = framegenKey(lsfgMultiplier.coerceAtLeast(2), lsfgWidth, lsfgHeight)
+                }
+                maybeCompleteSurfaceLayout()
+                return
+            }
             val surface = displaySurface
-            val (capW, capH) = captureSize()
+            if (surface == null || !surface.isValid) {
+                // [2027-01-01 旋转修复] 旋转过渡期显示 Surface 暂时不可用：只记录新尺寸，等新 Surface 到达后热重绑，不重启 FXFG
+                DiagLog.log(
+                    "surface",
+                    "transient-display-surface resize ${oldW}x$oldH->${width}x$height running=${lsfgWidth}x$lsfgHeight keep-pipeline",
+                )
+                maybeCompleteSurfaceLayout()
+                return
+            }
+            val (capW, capH) = captureSizeForOutput()
             val captureUnchanged = capW == lsfgWidth && capH == lsfgHeight
             if (surface != null && surface.isValid && captureUnchanged) {
                 if (hotRebindOutputSurface(surface, width, height, sameSurface = true, capW = capW, capH = capH)) {
-                    maybeCompleteSurfaceLayout(width, height)
+                    maybeCompleteSurfaceLayout()
                     return
                 }
             }
@@ -552,18 +662,18 @@ object MpvController {
             applySurfaceFrameRate(if (fgEnabled) deviceRefreshRate else 0.0)
             // 仅捕获尺寸真的变化（或 surface 无效/热重绑失败）时才重建，缩短延迟到 150ms
             scheduleLsfgRestart(delayMs = 150L)
-            maybeCompleteSurfaceLayout(width, height)
+            maybeCompleteSurfaceLayout()
             return
         }
 
         displayWidth = width
         displayHeight = height
         if (!surfaceAttached) {
-            maybeCompleteSurfaceLayout(width, height)
+            maybeCompleteSurfaceLayout()
             return
         }
         if (width == lastSurfaceWidth && height == lastSurfaceHeight) {
-            maybeCompleteSurfaceLayout(width, height)
+            maybeCompleteSurfaceLayout()
             return
         }
         lastSurfaceWidth = width
@@ -572,7 +682,7 @@ object MpvController {
         runCatching { mpvCore.setPropertyString("android-surface-size", "${width}x$height") }
             .onFailure { DiagLog.log("surface", "设置 android-surface-size 失败: ${it.message}") }
         // [2026-12-29 起播闪烁第二次修复] 输出管道已按新尺寸配置，若比例匹配目标则撤除幕布并恢复播放
-        maybeCompleteSurfaceLayout(width, height)
+        maybeCompleteSurfaceLayout()
     }
 
     private fun normalizeOrientation(width: Int, height: Int): Pair<Int, Int> {
@@ -606,9 +716,37 @@ object MpvController {
         lsfgRestartRunnable = null
     }
 
+    /**
+     * [2027-01-01 旋转修复] SurfaceView 旋转/重建导致 surfaceDestroyed 时调用：
+     * FXFG 正在运行时只解绑输出 ANativeWindow，保留捕获 ImageReader、FXFG 上下文与渲染线程，
+     * 新 Surface 到达后由 attachDisplaySurface() 走 hotRebindOutputSurface 热绑定，避免重建黑屏。
+     */
+    fun onDisplaySurfaceDestroyed() {
+        if (!initialized) return
+        val keepPipeline = lsfgActive && fgEnabled
+        DiagLog.log(
+            "surface",
+            "surface-destroyed keepPipeline=$keepPipeline lsfgActive=$lsfgActive lsfgStarting=$lsfgStarting " +
+                "display=${displayWidth}x$displayHeight runningCapture=${lsfgWidth}x$lsfgHeight",
+        )
+        if (keepPipeline) {
+            displaySurface = null
+            currentSurface = null
+            lastSurfaceFrameRate = -1.0
+            runCatching { LsfgFramegen.setOutputSurface(null, 0, 0) }
+                .onFailure { DiagLog.log("surface", "解绑 FXFG 输出 Surface 失败: ${it.message}") }
+            return
+        }
+        // 未处于稳定 FXFG 状态：沿用完整清理，待新 Surface 重建输出
+        detachSurface()
+    }
+
     fun detachSurface() {
         lsfgToken++
         pendingLsfgCommit = null
+        awaitingVisibleFrame = false
+        firstFrameGateReleased = false
+        cancelFirstFrameReveal()
         cancelFileLoadedCommit()
         mainHandler.removeCallbacks(refreshTracksRunnable)
         stopLsfgInternal()
@@ -636,11 +774,9 @@ object MpvController {
                 lsfgStarting = false,
                 lsfgAutoPassthrough = false,
                 lsfgMultiplier = 0,
-                lsfgInputFps = 0.0,
-                lsfgGeneratedFps = 0.0,
-                lsfgOutputFps = 0.0,
             )
         }
+        clearLsfgPerformance()
     }
 
     private fun attachMpvTo(surface: Surface, width: Int, height: Int) {
@@ -732,29 +868,78 @@ object MpvController {
         }.also { lsfgExecutor = it }
     }
 
+    /**
+     * [2027-01-01 插帧复用] 判断新视频是否可复用当前捕获管线：
+     * 仅要求同方向（横/竖，拒绝 90° 翻转导致约 3 倍拉伸）且长宽比差异不超过 35%，
+     * 允许 16:9/4:3/21:9 等常见横向比例及分辨率差异通过拉伸捕获复用同一 FXFG 上下文；
+     * 输出端按新的 SurfaceView 比例呈现，几何比例最终正确。
+     */
+    private fun captureAspectDelta(oldW: Int, oldH: Int, newW: Int, newH: Int): Float? {
+        if (oldW <= 0 || oldH <= 0 || newW <= 0 || newH <= 0) return null
+        val oldAspect = oldW.toFloat() / oldH.toFloat()
+        val newAspect = newW.toFloat() / newH.toFloat()
+        if ((oldAspect > 1f) != (newAspect > 1f)) return null
+        return abs(oldAspect - newAspect) / newAspect
+    }
+
+    private fun captureAspectReusable(oldW: Int, oldH: Int, newW: Int, newH: Int): Boolean {
+        val delta = captureAspectDelta(oldW, oldH, newW, newH) ?: return false
+        return delta <= 0.35f
+    }
+
+    private fun captureResolutionReusable(oldW: Int, oldH: Int, newW: Int, newH: Int): Boolean {
+        val oldLong = max(oldW, oldH)
+        val newLong = max(newW, newH)
+        // 旧捕获足够大，或至少达到 720p 级别：允许复用（新片源由 mpv 缩放到旧捕获面）
+        return oldLong >= newLong || oldLong >= 1280
+    }
+
+    /** 输出/旋转热重绑判断用：复用期间当前管线捕获尺寸仍是权威值。 */
+    private fun captureSizeForOutput(): Pair<Int, Int> {
+        val raw = captureSize()
+        if (lsfgReuseCaptureHold && lsfgActive && lsfgWidth > 0 && lsfgHeight > 0 &&
+            captureAspectReusable(lsfgWidth, lsfgHeight, raw.first, raw.second)
+        ) {
+            return lsfgWidth to lsfgHeight
+        }
+        return raw
+    }
+
+    private fun applyReuseCaptureAspect() {
+        if (!initialized) return
+        // 把新片源拉伸填满旧捕获面，再由 FXFG 输出按新 SurfaceView 比例还原，
+        // 避免 mpv 在旧捕获尺寸内留下黑边导致输出画面被二次缩放。
+        runCatching {
+            mpvCore.setPropertyDouble("panscan", 0.0)
+            mpvCore.setPropertyString("keepaspect", "no")
+            mpvCore.setPropertyString("video-aspect-override", "-1")
+        }.onFailure {
+            DiagLog.log("aspect", "apply reuse capture aspect failed: ${it.message}")
+        }
+    }
+
     private fun captureSize(): Pair<Int, Int> {
         val st = _state.value
-        val videoW = st.videoWidth
-        val videoH = st.videoHeight
-        val swapped = ((st.videoRotation % 180) + 180) % 180 != 0
-        var w: Int
-        var h: Int
-        if (videoW > 0 && videoH > 0) {
-            // Prefer the real video geometry so small sources are not upscaled
-            // and letterbox bars never enter the optical-flow capture.
-            w = if (swapped) videoH else videoW
-            h = if (swapped) videoW else videoH
-        } else {
-            val (orientedW, orientedH) = normalizeOrientation(displayWidth, displayHeight)
-            w = orientedW
-            h = orientedH
+        if (st.videoWidth > 0 && st.videoHeight > 0) {
+            return computeCaptureSize(st.videoWidth, st.videoHeight, st.videoRotation)
         }
-        w = max(w, 2)
-        h = max(h, 2)
-        // Cap the long edge by the display's long edge (when known) and 1920,
-        // keeping the source aspect ratio.
-        val displayLong = max(displayWidth, displayHeight)
-        val longCap = if (displayLong > 0) minOf(displayLong, 1920) else 1920
+        val (orientedW, orientedH) = normalizeOrientation(displayWidth, displayHeight)
+        return normalizeCaptureSize(orientedW, orientedH)
+    }
+
+    private fun computeCaptureSize(videoW: Int, videoH: Int, rotation: Int): Pair<Int, Int> {
+        val swapped = ((rotation % 180) + 180) % 180 != 0
+        val w = if (swapped) videoH else videoW
+        val h = if (swapped) videoW else videoH
+        return normalizeCaptureSize(w, h)
+    }
+
+    private fun normalizeCaptureSize(srcW: Int, srcH: Int): Pair<Int, Int> {
+        var w = max(srcW, 2)
+        var h = max(srcH, 2)
+        // [2027-01-01 旋转修复] 捕获尺寸只由视频自身比例和固定 1920 上限决定，不随屏幕/布局旋转变化，
+        // 避免手机横竖屏切换时 captureSize 改变触发 FXFG 重建黑屏。
+        val longCap = 1920
         val longEdge = max(w, h)
         if (longEdge > longCap) {
             val scale = longCap.toFloat() / longEdge
@@ -841,7 +1026,7 @@ object MpvController {
         val cap = activeFgConfig().multiplier.coerceIn(2, 6)
         if (!fgFillDisplay) return cap
         val base = _state.value.containerFps
-        val refresh = if (deviceRefreshRate > 1.0) deviceRefreshRate else _state.value.displayFps
+        val refresh = if (deviceRefreshRate > 1.0) deviceRefreshRate else _performance.value.displayFps
         if (base > 1.0 && refresh > 1.0) {
             // Pick the largest integer multiplier whose output stays within the
             // panel refresh rate. 60fps on a 90Hz panel must not generate 120fps
@@ -858,6 +1043,285 @@ object MpvController {
     private fun framegenKey(multiplier: Int, captureW: Int, captureH: Int): String =
         "$multiplier|${activeFgConfig().hashCode()}|$fgFillDisplay|" +
             "${displayWidth}x$displayHeight|${captureW}x$captureH"
+
+    /** [2027-01-01 插帧复用] 只由倍率/插帧配置决定；捕获尺寸与长宽比由 trySelectReusePipeline 单独校验。 */
+    private fun reuseConfigKey(multiplier: Int): String =
+        "$multiplier|${activeFgConfig().hashCode()}"
+
+    private fun cancelReuseWatchdog() {
+        reuseWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        reuseWatchdogRunnable = null
+    }
+
+    private fun cancelRevealVsync() {
+        revealVsyncCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        revealVsyncCallback = null
+    }
+
+    private fun clearReuseState() {
+        cancelReuseWatchdog()
+        cancelRevealVsync()
+        reusePipelineEligible = false
+        reusePipelineSelected = false
+        reuseRevealPending = false
+        reuseRevealScheduled = false
+        reuseGateReleasePending = false
+        reuseNeedsReset = false
+        reuseOutputDetached = false
+        dropCaptureFrames = false
+        reuseNewFrameCount.set(0)
+        reuseDrainAttempt = 0
+        reuseDrainLastPosted = -1L
+        reuseDrainStable = 0
+    }
+
+    private fun resetSwitchPerf(loadGen: Int, candidate: Boolean, reason: String) {
+        switchStartAtMs = SystemClock.elapsedRealtime()
+        switchFileLoadedAtMs = -1L
+        switchGeomAtMs = -1L
+        switchDecisionAtMs = -1L
+        switchFirstNewFrameAtMs = -1L
+        switchMode = "rebuild"
+        switchReason = reason
+        switchKey = ""
+        if (candidate) {
+            switchMode = "pending"
+            switchReason = "candidate"
+        }
+        DiagLog.log(
+            "switch-perf",
+            "gen=$loadGen phase=load candidate=$candidate reason=$reason",
+        )
+    }
+
+    private fun markReuseRejected(reason: String, key: String = "") {
+        switchDecisionAtMs = SystemClock.elapsedRealtime()
+        switchMode = "rebuild"
+        switchReason = reason
+        if (key.isNotBlank()) switchKey = key
+        DiagLog.log(
+            "switch-perf",
+            "gen=$loadGeneration mode=rebuild reason=$reason key=$switchKey " +
+                "lsfgActive=$lsfgActive starting=$lsfgStarting reuseKey=$lsfgReuseKey",
+        )
+    }
+
+    private fun trySelectReusePipeline(): Boolean {
+        if (!reusePipelineEligible) return false
+        val st = _state.value
+        val rejectReason = when {
+            !fgEnabled -> "fg-disabled"
+            !lsfgActive -> "pipeline-inactive"
+            lsfgStarting -> "pipeline-starting"
+            captureReader == null || captureThread == null -> "capture-missing"
+            displaySurface?.isValid != true -> "display-invalid"
+            st.videoWidth <= 0 || st.videoHeight <= 0 -> "no-geometry"
+            else -> null
+        }
+        if (rejectReason != null) {
+            markReuseRejected(rejectReason)
+            return false
+        }
+        val multiplier = effectiveMultiplier()
+        if (multiplier < 2) {
+            markReuseRejected("multiplier-passthrough")
+            return false
+        }
+        val (targetW, targetH) = captureSize()
+        val runningW = lsfgWidth
+        val runningH = lsfgHeight
+        val configKey = reuseConfigKey(multiplier)
+        val key = "$configKey|${runningW}x$runningH->${targetW}x$targetH"
+        switchKey = key
+        if (configKey != lsfgReuseKey) {
+            markReuseRejected("config-mismatch new=$configKey", key)
+            return false
+        }
+        if (runningW <= 0 || runningH <= 0) {
+            markReuseRejected("capture-size-invalid", key)
+            return false
+        }
+        val aspectDelta = captureAspectDelta(runningW, runningH, targetW, targetH)
+        if (aspectDelta == null || aspectDelta > 0.35f) {
+            markReuseRejected(
+                "aspect-mismatch running=${runningW}x$runningH target=${targetW}x$targetH",
+                key,
+            )
+            return false
+        }
+        if (!captureResolutionReusable(runningW, runningH, targetW, targetH)) {
+            markReuseRejected(
+                "resolution-too-low running=${runningW}x$runningH target=${targetW}x$targetH",
+                key,
+            )
+            return false
+        }
+        // 命中可复用管线：不 stop/start FXFG，旧捕获尺寸保持；新片源由 mpv 拉伸填满旧捕获面，
+        // 输出端 SurfaceView 按新比例热重绑并还原正确几何，跳过昂贵 Vulkan/FXFG 重建。
+        cancelFileLoadedCommit()
+        cancelScheduledLsfgRestart()
+        cancelFirstFrameReveal()
+        videoLoaded = true
+        reusePipelineSelected = true
+        lsfgReuseCaptureHold = true
+        dropCaptureFrames = true
+        reuseRevealPending = false
+        reuseRevealScheduled = false
+        reuseGateReleasePending = false
+        applyReuseCaptureAspect()
+        lsfgAttemptKey = framegenKey(multiplier, runningW, runningH)
+        switchDecisionAtMs = SystemClock.elapsedRealtime()
+        switchMode = "reuse"
+        switchReason = if (runningW == targetW && runningH == targetH) "same-spec" else "same-orientation-scaled"
+        DiagLog.log(
+            "switch-perf",
+            "gen=$loadGeneration mode=reuse-decision key=$key " +
+                "capture=${runningW}x$runningH target=${targetW}x$targetH aspectDelta=" +
+                "${"%.3f".format(aspectDelta)} mult=${multiplier}x display=${displayWidth}x$displayHeight",
+        )
+        clearAwaitingLsfgReady("reuse-pipeline")
+        return true
+    }
+
+    private fun startReuseDrainCheck(reason: String) {
+        if (reuseGateReleasePending) return
+        reuseGateReleasePending = true
+        reuseDrainAttempt = 0
+        reuseDrainStable = 0
+        // [2027-01-01 切集提速] 以当前 posted 作为首个采样基线：若队列已静默，
+        // 连续两次采样一致即可放行（最短约 40ms），比固定首次探测少等约 20ms。
+        reuseDrainLastPosted = LsfgFramegen.stats()?.posted ?: -1L
+        scheduleReuseDrainTick(loadGeneration, reason)
+    }
+
+    private fun scheduleReuseDrainTick(generation: Int, reason: String) {
+        val tick = object : Runnable {
+            override fun run() {
+                if (!initialized || generation != loadGeneration || !reusePipelineSelected || !awaitingVisibleFrame) {
+                    reuseGateReleasePending = false
+                    return
+                }
+                val posted = LsfgFramegen.stats()?.posted ?: 0L
+                if (posted == reuseDrainLastPosted) reuseDrainStable++ else reuseDrainStable = 0
+                reuseDrainLastPosted = posted
+                reuseDrainAttempt++
+                if (reuseDrainStable >= 2 || reuseDrainAttempt >= 10) {
+                    if (reuseDrainStable < 2) {
+                        DiagLog.log(
+                            "switch-perf",
+                            "gen=$generation mode=abort reason=pipeline-not-quiescent posted=$posted",
+                        )
+                        reuseGateReleasePending = false
+                        failReuseAndRebuild("pipeline-not-quiescent")
+                        return
+                    }
+                    reuseGateReleasePending = false
+                    performFirstFrameGateRelease(reason, baselinePosted = posted)
+                } else {
+                    mainHandler.postDelayed(this, 20L)
+                }
+            }
+        }
+        // 第一次采样：确认暂停后旧集 present 队列已排空（posted 连续稳定两次，约 60ms 窗口）
+        mainHandler.postDelayed(tick, 20L)
+    }
+
+    private fun scheduleReuseWatchdog(generation: Int, delayMs: Long = 900L) {
+        cancelReuseWatchdog()
+        val runnable = Runnable {
+            reuseWatchdogRunnable = null
+            if (generation != loadGeneration || !awaitingVisibleFrame || !reuseRevealPending) return@Runnable
+            DiagLog.log(
+                "switch-perf",
+                "gen=$generation mode=abort reason=reuse-no-new-frame " +
+                    "newFrames=${reuseNewFrameCount.get()} baselinePosted=$reuseBaselinePosted",
+            )
+            failReuseAndRebuild("reuse-no-new-frame")
+        }
+        reuseWatchdogRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    /** 复用异常时在过渡层遮盖下回退到现有稳定重建路径。 */
+    private fun failReuseAndRebuild(reason: String) {
+        if (!initialized) return
+        cancelReuseWatchdog()
+        cancelRevealVsync()
+        val generation = loadGeneration
+        val wasGateReleased = firstFrameGateReleased
+        switchDecisionAtMs = SystemClock.elapsedRealtime()
+        switchMode = "rebuild"
+        switchReason = reason
+        switchFirstNewFrameAtMs = -1L
+        reusePipelineSelected = false
+        reuseRevealPending = false
+        reuseRevealScheduled = false
+        reuseGateReleasePending = false
+        dropCaptureFrames = false
+        reusePipelineEligible = false
+        lsfgReuseCaptureHold = false
+        lsfgAttemptKey = ""
+        awaitingLsfgReady = fgEnabled
+        stopLsfgInternal(detachMpv = false)
+        attachDirect()
+        cleanupCapture()
+        applySmoothing(false, force = true)
+        _state.update {
+            it.copy(
+                lsfgActive = false,
+                lsfgStarting = false,
+                lsfgAutoPassthrough = false,
+                lsfgMultiplier = 0,
+                lsfgError = null,
+            )
+        }
+        if (generation != loadGeneration || !fgEnabled) {
+            clearAwaitingLsfgReady("reuse-fallback-no-fg")
+            if (!wasGateReleased) maybeReleaseFirstFrameGate("reuse-fallback-direct")
+            return
+        }
+        // videoLoaded 在复用命中时已置 true，重建完成后会立即提交并重新走首帧捕获门控。
+        applyFrameGenOutput(force = true)
+        if (!wasGateReleased) {
+            // 等待新 FXFG 提交完成后由 clearAwaitingLsfgReady 释放门控
+            awaitingLsfgReady = true
+        }
+    }
+
+    private fun checkReusePostedAndReveal(token: Int, generation: Int, attempt: Int) {
+        if (!initialized || token != lsfgToken || generation != loadGeneration) return
+        if (!reusePipelineSelected || !reuseRevealPending || !awaitingVisibleFrame || reuseRevealScheduled) return
+        val posted = LsfgFramegen.stats()?.posted ?: 0L
+        if (posted > reuseBaselinePosted) {
+            reuseRevealScheduled = true
+            scheduleRevealAfterVsync("reuse-first-new-frame")
+            return
+        }
+        if (attempt < 16) {
+            mainHandler.postDelayed({
+                checkReusePostedAndReveal(token, generation, attempt + 1)
+            }, 6L)
+        }
+    }
+
+    private fun scheduleRevealAfterVsync(reason: String) {
+        cancelRevealVsync()
+        val generation = loadGeneration
+        val cb = Choreographer.FrameCallback {
+            revealVsyncCallback = null
+            if (generation != loadGeneration || !awaitingVisibleFrame) return@FrameCallback
+            if (reusePipelineSelected && reuseRevealPending) {
+                val posted = LsfgFramegen.stats()?.posted ?: 0L
+                if (posted <= reuseBaselinePosted) {
+                    reuseRevealScheduled = false
+                    return@FrameCallback
+                }
+            }
+            revealFirstFrame(reason)
+        }
+        revealVsyncCallback = cb
+        Choreographer.getInstance().postFrameCallback(cb)
+    }
 
     /** Native bypass must be active while paused, seeking or playing at != 1x. */
     private fun applyRuntimeBypass() {
@@ -983,12 +1447,24 @@ object MpvController {
             clearAwaitingLsfgReady("lsfg-passthrough")
             return
         }
-        val (captureW, captureH) = captureSize()
+        val (captureW, captureH) = captureSizeForOutput()
         val key = framegenKey(multiplier, captureW, captureH)
         val running = lsfgActive || lsfgStarting
         if (key == lsfgAttemptKey && (!force || running)) return
-        lsfgAttemptKey = key
-        startLsfg(multiplier, captureW, captureH)
+        // 若因倍率/配置/几何变化确实必须重建，则使用当前视频目标捕获尺寸并解除旧捕获保持
+        var startW = captureW
+        var startH = captureH
+        if (lsfgReuseCaptureHold) {
+            val (targetW, targetH) = captureSize()
+            if (targetW != captureW || targetH != captureH) {
+                startW = targetW
+                startH = targetH
+            }
+        }
+        lsfgReuseCaptureHold = false
+        val startKey = framegenKey(multiplier, startW, startH)
+        lsfgAttemptKey = startKey
+        startLsfg(multiplier, startW, startH)
     }
 
     private fun startLsfg(multiplier: Int, captureW: Int, captureH: Int) {
@@ -998,13 +1474,23 @@ object MpvController {
         // (its lavfi rotate filter is not in this libmpv build), and the
         // video stays sideways even after the gpu VO is reattached.
         stopLsfgInternal(detachMpv = false)
-        attachDirect()
+        // [2027-01-01 冷启动提速] mpv 已经在可见直出 Surface 上时不再重复 attachDirect，
+        // 避免无意义的 VO 重建与 VIDEO_RECONFIG 事件（冷启动预热会被该事件重置几何防抖）。
+        val alreadyOnDisplay = surfaceAttached && captureReader == null &&
+            mpvSurface != null && mpvSurface === displaySurface &&
+            displaySurface?.isValid == true
+        if (!alreadyOnDisplay) attachDirect()
         cleanupCapture()
         val token = ++lsfgToken
         val activeConfig = activeFgConfig()
         lsfgStarting = true
         lsfgActive = false
         lsfgMultiplier = multiplier
+        lsfgReuseKey = reuseConfigKey(multiplier)
+        lsfgReuseCaptureHold = false
+        // 启动期即记录目标捕获尺寸，供布局在启动窗口内变化时维护 attemptKey
+        lsfgWidth = captureW
+        lsfgHeight = captureH
         lastStats = null
         lastStatsAt = 0L
         val videoState = _state.value
@@ -1027,12 +1513,10 @@ object MpvController {
                 lsfgStarting = true,
                 lsfgAutoPassthrough = false,
                 lsfgMultiplier = multiplier,
-                lsfgInputFps = 0.0,
-                lsfgGeneratedFps = 0.0,
-                lsfgOutputFps = 0.0,
                 lsfgError = null,
             )
         }
+        clearLsfgPerformance()
         val periodNs = if (deviceRefreshRate > 1.0) {
             (1_000_000_000.0 / deviceRefreshRate).roundToLong()
         } else {
@@ -1048,6 +1532,10 @@ object MpvController {
             pushErrCount.set(0)
             capErrLogCount.set(0)
             captureSurfaceHash = 0
+            syntheticTsOffsetNs = 0L
+            lastPushedTsNs = 0L
+            reuseNeedsReset = false
+            reuseNewFrameCount.set(0)
             // [2027-01-01 P0-1] 默认纯 GPU 用途（移除冗余 USAGE_CPU_READ_OFTEN），失败自动回退旧 usage
             val gpuOnlyUsage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
@@ -1096,6 +1584,7 @@ object MpvController {
                     }
                     r.setOnImageAvailableListener(
                         { source ->
+                            if (token != lsfgToken) return@setOnImageAvailableListener
                             val cb = cbCount.incrementAndGet()
                             if (cb == 1) {
                                 DiagLog.logLazy("lsfg-cap") {
@@ -1152,6 +1641,11 @@ object MpvController {
                                     }
                                 }
                             } else {
+                                // [2027-01-01 同规格切集复用] 切集遮罩期间丢弃旧集/暂停期捕获帧，避免跨集残影
+                                if (dropCaptureFrames && token == lsfgToken) {
+                                    runCatching { image.close() }
+                                    return@setOnImageAvailableListener
+                                }
                                 var fmt = -1
                                 var imgW = -1
                                 var imgH = -1
@@ -1169,13 +1663,47 @@ object MpvController {
                                         fmt = buffer.format
                                         imgW = buffer.width
                                         imgH = buffer.height
-                                        ts = if (image.timestamp > 0L) {
+                                        val rawTs = if (image.timestamp > 0L) {
                                             image.timestamp
                                         } else {
                                             System.nanoTime()
                                         }
+                                        val pushingReuse = reusePipelineSelected &&
+                                            reuseRevealPending && token == lsfgToken
+                                        if (pushingReuse && reuseNeedsReset) {
+                                            // 强制首帧新集时间戳与前帧间隔 >500ms，触发原生光流 resetBefore
+                                            val target = if (lastPushedTsNs > 0L) {
+                                                lastPushedTsNs + 600_000_000L
+                                            } else {
+                                                rawTs
+                                            }
+                                            syntheticTsOffsetNs = target - rawTs
+                                            reuseNeedsReset = false
+                                        }
+                                        ts = rawTs + syntheticTsOffsetNs
                                         if (LsfgFramegen.pushFrame(buffer, ts)) {
-                                            pushOkCount.incrementAndGet()
+                                            lastPushedTsNs = ts
+                                            val okCount = pushOkCount.incrementAndGet()
+                                            if (pushingReuse) {
+                                                val newCount = reuseNewFrameCount.incrementAndGet()
+                                                if (newCount == 1 && switchFirstNewFrameAtMs < 0L) {
+                                                    switchFirstNewFrameAtMs = SystemClock.elapsedRealtime()
+                                                }
+                                                // [2027-01-01 插帧提速] 旧集队列已在暂停期间静默 + 旧捕获帧全丢弃，
+                                                // 首个被接受的新集捕获帧即属于新视频；立即轮询 posted 并接下一 VSync。
+                                                if (newCount >= 1) {
+                                                    mainHandler.post {
+                                                        checkReusePostedAndReveal(token, loadGeneration, 0)
+                                                    }
+                                                }
+                                            } else if (okCount == 1) {
+                                                if (switchFirstNewFrameAtMs < 0L) {
+                                                    switchFirstNewFrameAtMs = SystemClock.elapsedRealtime()
+                                                }
+                                                mainHandler.post {
+                                                    if (token == lsfgToken) onCaptureFrameAvailable()
+                                                }
+                                            }
                                         } else {
                                             pushErrCount.incrementAndGet()
                                             triggerRuntimeFallback("push-frame-failed")
@@ -1208,6 +1736,12 @@ object MpvController {
                 reader.close()
                 thread.quitSafely()
                 return@execute
+            }
+            if (awaitingVisibleFrame && firstFrameGateReleased) {
+                // FXFG 重新初始化期间继续保持黑幕，等新首帧到达后再揭幕
+                revealFirstFrameRunnable?.let { mainHandler.removeCallbacks(it) }
+                revealFirstFrameRunnable = null
+                scheduleRevealFallback(1000L)
             }
             captureReader = reader
             captureThread = thread
@@ -1338,6 +1872,8 @@ object MpvController {
         }, 450L)
         lsfgWidth = captureW
         lsfgHeight = captureH
+        lsfgReuseKey = reuseConfigKey(multiplier)
+        lsfgReuseCaptureHold = false
         lsfgActive = true
         lsfgStarting = false
         applySmoothing(true, force = true)
@@ -1352,8 +1888,15 @@ object MpvController {
                 lsfgError = null,
             )
         }
-        // [2026-12-29 起播闪烁第三次修复] FXFG 已接管输出（lsfgActive=true），解除 FXFG 等待
+        // [2026-12-29 起播闪烁第三次修复] FXFG 已接管输出（lsfgActive=true），解除 FXFG 等待；
+        // [2027-01-01 闪烁修复] 此时仍保持黑幕，等首个真实捕获帧再揭幕（见 revealFirstFrame）
         clearAwaitingLsfgReady("lsfg-active")
+        // 冷启动预热失败后重新启动等场景下 awaiting 可能已提前清除，这里统一再尝试释放门控
+        maybeReleaseFirstFrameGate("lsfg-active")
+        if (awaitingVisibleFrame && firstFrameGateReleased) {
+            if (pushOkCount.get() > 0) scheduleRevealFirstFrame(120L, "capture-ready")
+            scheduleRevealFallback(1000L)
+        }
         val activeConfig = activeFgConfig()
         val activeVideo = _state.value
         DiagLog.log(
@@ -1387,12 +1930,10 @@ object MpvController {
                 lsfgStarting = false,
                 lsfgAutoPassthrough = false,
                 lsfgMultiplier = 0,
-                lsfgInputFps = 0.0,
-                lsfgGeneratedFps = 0.0,
-                lsfgOutputFps = 0.0,
                 lsfgError = null,
             )
         }
+        clearLsfgPerformance()
         DiagLog.log("lsfg", message)
         // [2026-12-29 起播闪烁第三次修复] FXFG 启动失败已回退直出：解除 FXFG 等待
         clearAwaitingLsfgReady("lsfg-failed")
@@ -1436,12 +1977,12 @@ object MpvController {
 
     private fun logCapSummary(cb: Int, fmt: Int, w: Int, h: Int, ts: Long) {
         DiagLog.logLazy("lsfg-cap") {
-            val st = _state.value
+            val perf = _performance.value
             "cb=$cb nullImg=${nullImgCount.get()} nullBuf=${nullBufCount.get()} " +
                 "pushOk=${pushOkCount.get()} pushErr=${pushErrCount.get()} " +
                 "fmt=$fmt size=${w}x${h} ts=$ts " +
                 "mpvEstFrames=${safeMpvProperty("estimated-frame-count")} " +
-                "mpvDropped=${st.droppedFrames} mpvVoDropped=${st.voDropFrames}"
+                "mpvDropped=${perf.droppedFrames} mpvVoDropped=${perf.voDropFrames}"
         }
     }
 
@@ -1457,6 +1998,11 @@ object MpvController {
 
     private fun stopLsfgInternal(detachMpv: Boolean = true) {
         cancelScheduledLsfgRestart()
+        clearReuseState()
+        lsfgReuseKey = ""
+        lsfgReuseCaptureHold = false
+        speculativeCaptureW = 0
+        speculativeCaptureH = 0
         lsfgToken++
         pendingLsfgCommit = null
         statsRunning = false
@@ -1517,11 +2063,26 @@ object MpvController {
         }
         pendingSubtitles = subtitles
         videoLoaded = false
+        videoFileLoaded = false
+        // [2027-01-01 同规格切集复用] 进入 load 前先判断旧 FXFG 管线是否完整健康；健康则暂不销毁。
+        val reuseCandidate = fgEnabled && lsfgActive && !lsfgStarting &&
+            captureReader != null && captureThread != null && displaySurface?.isValid == true
+        loadGeneration++
+        clearReuseState()
+        reusePipelineEligible = reuseCandidate
+        resetSwitchPerf(
+            loadGeneration,
+            reuseCandidate,
+            when {
+                !fgEnabled -> "fg-disabled"
+                reuseCandidate -> "active-pipeline"
+                else -> "no-active-pipeline"
+            },
+        )
         pendingLsfgCommit = null
         pendingStartPosition = startPosition.coerceAtLeast(0.0)
         // [2026-12-29 起播闪烁第二次修复] 起播几何门控：新文件 geometry + SurfaceView 布局都就绪前不推进播放
         // [2026-12-29 起播闪烁第三次修复] 开启 FXFG 时还需等 FXFG 接管输出/直通/回退，避免先露 mpv 直出帧再闪黑
-        loadGeneration++
         cancelFirstFrameGateTimeout()
         cancelFileLoadedCommit()
         mainHandler.removeCallbacks(refreshTracksRunnable)
@@ -1531,13 +2092,19 @@ object MpvController {
         awaitingLsfgReady = fgEnabled
         autoResumeAfterGeometry = true
         geometrySyncSeenForLoad = false
-        lsfgAttemptKey = ""
+        awaitingVisibleFrame = true
+        firstFrameGateReleased = false
+        cancelFirstFrameReveal()
+        mainHandler.removeCallbacks(restoreSmoothing)
+        mainHandler.removeCallbacks(containerFpsCheck)
+        cancelScheduledLsfgRestart()
+        if (!reuseCandidate) lsfgAttemptKey = ""
         DiagLog.log(
             "load",
-            "gen=$loadGeneration title=$title url=${safeUrl(url)} headers=${headers.keys.joinToString(",")} subs=${subtitles.size}",
+            "gen=$loadGeneration title=$title url=${safeUrl(url)} headers=${headers.keys.joinToString(",")} " +
+                "subs=${subtitles.size} reuseCandidate=$reuseCandidate",
         )
-        val userHeaders = appContext?.let { MpvConfManager.userHeaderFields(it) }.orEmpty()
-        val headerString = (listOf(userHeaders) + headers.entries.map { "${it.key}: ${it.value}" })
+        val headerString = (listOf(cachedUserHeaderFields) + headers.entries.map { "${it.key}: ${it.value}" })
             .filter { it.isNotBlank() }
             .joinToString(",")
         runCatching {
@@ -1560,18 +2127,17 @@ object MpvController {
                 error = null,
                 duration = 0.0,
                 eof = false,
-                containerFps = 0.0,
-                estimatedFps = 0.0,
+                // [2027-01-01 切集提速] 热切集时保留上一集已知帧率，自动倍率可立即命中同规格复用；
+                // 新文件真实 container-fps 到达后会更新并按既有防抖逻辑校准
+                containerFps = if (firstVideoFramePresented) it.containerFps else 0.0,
                 // [2026-12-29 起播闪烁修复] 不再清零 videoWidth/videoHeight/videoRotation：
                 // 保留上一有效几何作为过渡，避免 aspectControlledFrame 瞬间退回 screenAspect 比例；
                 // 新视频的 w/h/rotate 会经防抖/同步读取一次性原子提交并覆盖。
                 lsfgAutoPassthrough = false,
-                lsfgInputFps = 0.0,
-                lsfgGeneratedFps = 0.0,
-                lsfgOutputFps = 0.0,
                 lsfgError = null,
             )
         }
+        resetPerformance()
         // [2026-12-29 起播闪烁第二次修复] pending 从 0 开始：_state 仍保留上一部几何用于过渡布局，
         // 但门控只能由新文件到达后的几何解除，避免旧视频的 pending 值在 60ms 防抖回调里误放行。
         pendingVideoW = 0
@@ -1579,9 +2145,23 @@ object MpvController {
         pendingVideoRotation = 0
         // loadfile 前将 mpv 置为暂停，直到几何门控放行（maybeReleaseFirstFrameGate）再恢复播放
         runCatching { mpvCore.setPropertyBoolean("pause", true) }
-        // [2026-12-29 起播闪烁第三次修复] 旧 FXFG 若仍在运行/启动中，立刻停止其向显示 Surface 推送旧比例帧，
-        // 并切回直出让新文件重新初始化；lsfgAttemptKey 已清空，几何提交后会重新启动 FXFG。
-        if (lsfgActive || lsfgStarting) {
+        if (reuseCandidate) {
+            // [2027-01-01 同规格切集复用] 保留现有 FXFG/ImageReader 管线在过渡层后运行；
+            // 暂停期间丢弃旧集捕获帧，并临时解绑输出窗口让旧集 present 队列瞬间失效，
+            // 新集首帧准备前再重绑，省去每集 40~80ms 的旧队列排空等待。
+            dropCaptureFrames = true
+            cancelScheduledLsfgRestart()
+            reuseOutputDetached = true
+            runCatching { LsfgFramegen.setOutputSurface(null, 0, 0) }
+                .onFailure { DiagLog.log("surface", "切集解绑 FXFG 输出失败: ${it.message}") }
+            DiagLog.log(
+                "switch-perf",
+                "gen=$loadGeneration mode=candidate keep-pipeline lsfgActive=$lsfgActive " +
+                    "capture=${lsfgWidth}x$lsfgHeight reuseKey=$lsfgReuseKey",
+            )
+        } else if (lsfgActive || lsfgStarting) {
+            // [2026-12-29 起播闪烁第三次修复] 旧 FXFG 若仍在运行/启动中，立刻停止其向显示 Surface 推送旧比例帧，
+            // 并切回直出让新文件重新初始化；lsfgAttemptKey 已清空，几何提交后会重新启动 FXFG。
             DiagLog.log(
                 "first-frame-gate",
                 "stop-old-lsfg gen=$loadGeneration active=$lsfgActive starting=$lsfgStarting",
@@ -1605,7 +2185,13 @@ object MpvController {
                 DiagLog.log("load", "loadfile 失败: ${it.message}")
                 _state.update { s -> s.copy(error = it.message) }
         }
-        scheduleFirstFrameGateTimeout(loadGeneration)
+        // [2027-01-01 冷启动形变修复] 冷启动首个视频从 FILE_LOADED 再开始计算更宽容的兜底；
+        // 热启动切集保持 load() 起 1800ms 兜底（不会在 libmpv/FXFG 首次编译时提前强退）。
+        if (firstVideoFramePresented) {
+            scheduleFirstFrameGateTimeout(loadGeneration, 1800L)
+        } else {
+            cancelFirstFrameGateTimeout()
+        }
     }
 
     fun stop() {
@@ -1623,6 +2209,10 @@ object MpvController {
         awaitingLsfgReady = false
         autoResumeAfterGeometry = false
         geometrySyncSeenForLoad = false
+        awaitingVisibleFrame = false
+        firstFrameGateReleased = false
+        cancelFirstFrameReveal()
+        clearReuseState()
         pendingVideoW = 0
         pendingVideoH = 0
         pendingVideoRotation = 0
@@ -1631,11 +2221,13 @@ object MpvController {
         runCatching { mpvCore.command(arrayOf("stop")) }
         pendingSubtitles = emptyList()
         videoLoaded = false
+        videoFileLoaded = false
         pendingLsfgCommit = null
         pendingStartPosition = 0.0
         controlsVisibleForPerf = false
         resetPositionTracking(0.0)
         _state.update { PlayerState() }
+        resetPerformance()
     }
 
     fun setHardwareDecode(enabled: Boolean) {
@@ -1662,6 +2254,10 @@ object MpvController {
         awaitingLsfgReady = false
         autoResumeAfterGeometry = false
         geometrySyncSeenForLoad = false
+        awaitingVisibleFrame = false
+        firstFrameGateReleased = false
+        cancelFirstFrameReveal()
+        clearReuseState()
         pendingVideoW = 0
         pendingVideoH = 0
         pendingVideoRotation = 0
@@ -1676,6 +2272,7 @@ object MpvController {
         created = false
         pendingSubtitles = emptyList()
         videoLoaded = false
+        videoFileLoaded = false
         pendingLsfgCommit = null
         pendingStartPosition = 0.0
         mpvSurface = null
@@ -1683,6 +2280,8 @@ object MpvController {
         observed.clear()
         controlsVisibleForPerf = false
         resetPositionTracking(0.0)
+        resetPerformance()
+        firstVideoFramePresented = false
         _state.value = PlayerState()
     }
 
@@ -1967,7 +2566,11 @@ object MpvController {
         runCatching {
             mpvCore.setPropertyDouble("panscan", 0.0)
             if (capture) {
-                mpvCore.setPropertyString("keepaspect", "yes")
+                // [2027-01-01 插帧复用] 复用了旧捕获尺寸时需保持拉伸填满，不能改回留黑边
+                mpvCore.setPropertyString(
+                    "keepaspect",
+                    if (lsfgReuseCaptureHold) "no" else "yes",
+                )
                 mpvCore.setPropertyString("video-aspect-override", "-1")
                 return@runCatching
             }
@@ -2095,7 +2698,10 @@ object MpvController {
                 list.add(ChapterItem(index = i, title = title, timeSec = time))
             }
             val current = propInt("chapter") ?: -1
-            _state.update { it.copy(chapters = list, currentChapter = current) }
+            _state.update {
+                if (it.chapters == list && it.currentChapter == current) it
+                else it.copy(chapters = list, currentChapter = current)
+            }
         }.onFailure { Log.e(TAG, "refreshChapters failed", it) }
     }
 
@@ -2150,6 +2756,31 @@ object MpvController {
         fileLoadedCommitRunnable = null
     }
 
+    /**
+     * [2027-01-01 切集提速] 绑定 loadGeneration 在几何稳定提交后再短暂等待后切换 FXFG 输出。
+     * 原来的固定 900ms 是从 FILE_LOADED 起算；现在几何提交已包含防抖稳定判定，
+     * 这里只保留覆盖初始 VO/旋转收尾的短缓冲（冷启动 140ms / 热重建 100ms），
+     * 且 FXFG 初始化耗时与该缓冲并行重叠，初始化慢时不会再额外多等。
+     */
+    private fun scheduleFileLoadedCommit(delayMs: Long) {
+        val generation = loadGeneration
+        cancelFileLoadedCommit()
+        DiagLog.log(
+            "switch-perf",
+            "gen=$generation phase=commit-arm delayMs=$delayMs",
+        )
+        val runnable = Runnable {
+            fileLoadedCommitRunnable = null
+            if (!initialized || generation != loadGeneration) return@Runnable
+            videoLoaded = true
+            val commit = pendingLsfgCommit
+            pendingLsfgCommit = null
+            commit?.invoke()
+        }
+        fileLoadedCommitRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
     private fun scheduleRefreshTracks(delayMs: Long = 100L) {
         mainHandler.removeCallbacks(refreshTracksRunnable)
         mainHandler.postDelayed(refreshTracksRunnable, delayMs)
@@ -2167,6 +2798,7 @@ object MpvController {
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                 DiagLog.log("event", "FILE_LOADED")
+                switchFileLoadedAtMs = SystemClock.elapsedRealtime()
                 _state.update { it.copy(ready = true, playing = true, error = null) }
                 // [2026-12-29] 同步读取一次视频几何，配合防抖原子提交
                 syncVideoParamsFromMpv()
@@ -2184,23 +2816,14 @@ object MpvController {
                         }
                     }
                 }
-                // [2027-01-01 优化 07] 延迟提交绑定 loadGeneration 并在切集/停止时取消，避免旧文件任务提前提交新视频
-                val generation = loadGeneration
-                cancelFileLoadedCommit()
-                val runnable = Runnable {
-                    fileLoadedCommitRunnable = null
-                    if (!initialized || generation != loadGeneration) return@Runnable
-                    videoLoaded = true
-                    val commit = pendingLsfgCommit
-                    pendingLsfgCommit = null
-                    // Let the initial VO finish VIDEO_RECONFIG and apply the
-                    // container rotation before we move it to the reader.
-                    // Committing straight from FILE_LOADED made autorotate
-                    // create the missing lavfi rotate filter.
-                    commit?.invoke()
+                // [2027-01-01 切集提速] 不再从 FILE_LOADED 固定等待 900ms；
+                // 几何稳定提交后由 scheduleFileLoadedCommit(140/200ms) 与 FXFG 初始化并行收尾。
+                videoFileLoaded = true
+                // [2027-01-01 冷启动形变修复] 首次播放的 4000ms 安全兜底从 FILE_LOADED 后计时，
+                // 不在 libmpv/FXFG 冷初始化阶段提前触发。
+                if (!firstVideoFramePresented) {
+                    scheduleFirstFrameGateTimeout(loadGeneration, 4000L)
                 }
-                fileLoadedCommitRunnable = runnable
-                mainHandler.postDelayed(runnable, 900L)
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                 onEndFile(reason = -1, error = 0)
@@ -2213,6 +2836,8 @@ object MpvController {
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                 DiagLog.log("event", "PLAYBACK_RESTART")
                 scheduleRefreshTracks(120L)
+                // [2027-01-01 冷启动修复] 首次播放等待首帧实际渲染期间的几何/旋转再次校准
+                if (!firstVideoFramePresented) syncVideoParamsFromMpv()
             }
         }
     }
@@ -2312,8 +2937,10 @@ object MpvController {
                 if (fgEnabled) {
                     if (v) {
                         suspendSmoothing()
-                    } else {
+                    } else if (smoothingSuspended) {
                         scheduleRestoreSmoothing(180)
+                    } else {
+                        applyRuntimeBypass()
                     }
                 }
             }
@@ -2343,24 +2970,30 @@ object MpvController {
                 }
             }
             "estimated-vf-fps" -> (value as? Double)?.let { v ->
-                _state.update { it.copy(estimatedFps = v) }
+                _performance.update { if (it.estimatedFps == v) it else it.copy(estimatedFps = v) }
             }
             "display-fps" -> (value as? Double)?.let { v ->
-                if (v > 0 && v < 300) _state.update { it.copy(displayFps = v) }
+                if (v > 0 && v < 300) {
+                    _performance.update { if (it.displayFps == v) it else it.copy(displayFps = v) }
+                }
             }
             "estimated-display-fps" -> (value as? Double)?.let { v ->
                 if (v > 0 && v < 300) {
-                    _state.update { it.copy(estimatedDisplayFps = v) }
+                    _performance.update {
+                        if (it.estimatedDisplayFps == v) it else it.copy(estimatedDisplayFps = v)
+                    }
                 }
             }
             "decoder-frame-drop-count" -> (value as? Long)?.let { v ->
-                _state.update { it.copy(droppedFrames = v) }
+                _performance.update { if (it.droppedFrames == v) it else it.copy(droppedFrames = v) }
             }
             "frame-drop-count" -> (value as? Long)?.let { v ->
-                _state.update { it.copy(voDropFrames = v) }
+                _performance.update { if (it.voDropFrames == v) it else it.copy(voDropFrames = v) }
             }
             "mistimed-frame-count" -> (value as? Long)?.let { v ->
-                _state.update { it.copy(mistimedFrames = v) }
+                _performance.update {
+                    if (it.mistimedFrames == v) it else it.copy(mistimedFrames = v)
+                }
             }
             "sid" -> (value as? String)?.let { v -> _state.update { it.copy(activeSubId = v) } }
             "aid" -> (value as? String)?.let { v -> _state.update { it.copy(activeAudioId = v) } }
@@ -2400,7 +3033,10 @@ object MpvController {
 
     private fun scheduleVideoParamsCommit() {
         mainHandler.removeCallbacks(videoParamsCommitRunnable)
-        mainHandler.postDelayed(videoParamsCommitRunnable, 60L)
+        // [2027-01-01 冷启动修复] 首次播放等待几何/旋转连续 180ms 稳定再提交，热启动仍用 60ms
+        // [2027-01-01 插帧提速] 热切集属性事件通常同一批次到达，缩短到 24ms 以早于 VIDEO_RECONFIG 提交几何
+        val delayMs = if (firstVideoFramePresented) 24L else 180L
+        mainHandler.postDelayed(videoParamsCommitRunnable, delayMs)
     }
 
     /** [2026-12-29] 仅当 w>0 && h>0 时原子提交视频几何，并只调用一次 applyFrameGenOutput。 */
@@ -2412,29 +3048,65 @@ object MpvController {
         val rot = normalizeVideoRotation(pendingVideoRotation)
         val cur = _state.value
         val changed = cur.videoWidth != w || cur.videoHeight != h || cur.videoRotation != rot
+        val newFileGeom = awaitingFirstGeometry && geometrySyncSeenForLoad
         if (changed) {
             DiagLog.log(
                 "video-geom",
                 "commit ${cur.videoWidth}x${cur.videoHeight}@${cur.videoRotation} -> ${w}x${h}@${rot}",
             )
             _state.update { it.copy(videoWidth = w, videoHeight = h, videoRotation = rot) }
-            if (fgEnabled) applyFrameGenOutput(force = false)
         }
         // [2026-12-29 起播闪烁第二次修复] 仅当新文件已触发 FILE_LOADED / VIDEO_RECONFIG 同步后，
         // 首组有效几何提交才解除几何等待；再检查 SurfaceView 尺寸是否匹配目标比例，未匹配则等 relayout。
-        if (awaitingFirstGeometry && geometrySyncSeenForLoad) {
+        if (newFileGeom) {
+            switchGeomAtMs = SystemClock.elapsedRealtime()
             awaitingFirstGeometry = false
             DiagLog.log(
                 "first-frame-gate",
                 "geom-commit gen=$loadGeneration ${w}x${h}@${rot} changed=$changed",
             )
-            // [2026-12-29 起播闪烁第三次修复] 旧 FXFG 已在 load() 停止：即使新视频几何与上一部相同
-            // （changed=false 未触发上面的启动），也要按新文件重新发起 FXFG 启动/直通/回退判定。
-            if (fgEnabled && awaitingLsfgReady && !lsfgActive && !lsfgStarting) {
-                applyFrameGenOutput(force = false)
+            var reused = false
+            if (fgEnabled) {
+               // [2027-01-01 同规格切集复用] 新文件几何稳定后统一决定复用旧 FXFG 管线或重建
+                reused = trySelectReusePipeline()
+                if (!reused) {
+                    if (reusePipelineEligible) {
+                        if (switchDecisionAtMs < 0L) {
+                            markReuseRejected(switchReason.ifBlank { "not-selected" })
+                        }
+                        lsfgReuseCaptureHold = false
+                        lsfgAttemptKey = ""
+                        applyFrameGenOutput(force = true)
+                    } else {
+                        if (switchDecisionAtMs < 0L) {
+                            switchDecisionAtMs = SystemClock.elapsedRealtime()
+                            val m = effectiveMultiplier().coerceAtLeast(2)
+                            val (cw, ch) = captureSize()
+                            switchKey = reuseConfigKey(m) + "|${cw}x$ch"
+                        }
+                        // 冷启动预热命中时 key 相同且 lsfgStarting 复用现有初始化，不会重复重建
+                        applyFrameGenOutput(force = false)
+                    }
+                }
             }
-            maybeCompleteSurfaceLayout(displayWidth, displayHeight)
+            if (!fgEnabled) {
+                if (switchDecisionAtMs < 0L) {
+                    switchDecisionAtMs = SystemClock.elapsedRealtime()
+                    switchMode = "rebuild"
+                    switchReason = "fg-disabled"
+                }
+            }
+            if (!reused && fgEnabled) {
+                // 复用命中时无需等待输出提交；重建路径在几何稳定后仅留短缓冲，
+                // 且与已启动的 FXFG 初始化并行重叠。
+                scheduleFileLoadedCommit(if (firstVideoFramePresented) 100L else 140L)
+            }
+            speculativeCaptureW = 0
+            speculativeCaptureH = 0
+            maybeCompleteSurfaceLayout()
             maybeReleaseFirstFrameGate("geom-commit")
+        } else if (changed && fgEnabled) {
+            applyFrameGenOutput(force = false)
         }
     }
 
@@ -2456,28 +3128,176 @@ object MpvController {
         firstFrameGateTimeoutRunnable = null
     }
 
-    private fun scheduleFirstFrameGateTimeout(generation: Int) {
+    private fun cancelFirstFrameReveal() {
+        revealFirstFrameRunnable?.let { mainHandler.removeCallbacks(it) }
+        revealFirstFrameRunnable = null
+        revealFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        revealFallbackRunnable = null
+        cancelRevealVsync()
+    }
+
+    private fun scheduleRevealFirstFrame(delayMs: Long, reason: String) {
+        if (!awaitingVisibleFrame || !firstFrameGateReleased) return
+        revealFirstFrameRunnable?.let { mainHandler.removeCallbacks(it) }
+        val generation = loadGeneration
+        val runnable = Runnable {
+            revealFirstFrameRunnable = null
+            if (generation != loadGeneration || !awaitingVisibleFrame) return@Runnable
+            revealFirstFrame(reason)
+        }
+        revealFirstFrameRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun scheduleRevealFallback(delayMs: Long = 900L) {
+        if (!awaitingVisibleFrame || !firstFrameGateReleased) return
+        revealFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        val generation = loadGeneration
+        val runnable = Runnable {
+            revealFallbackRunnable = null
+            if (generation != loadGeneration || !awaitingVisibleFrame) return@Runnable
+            DiagLog.log("first-frame-gate", "reveal-fallback gen=$generation lsfgActive=$lsfgActive pushOk=${pushOkCount.get()}")
+            revealFirstFrame("fallback")
+        }
+        revealFallbackRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun onCaptureFrameAvailable() {
+        if (!awaitingVisibleFrame || !firstFrameGateReleased) return
+        // [2027-01-01 闪烁修复] 等 FXFG 拿到首个真实捕获帧后再留 120ms 稳定时间，避免直出帧闪现后切捕获黑一下
+        scheduleRevealFirstFrame(120L, "capture-frame")
+    }
+
+    private fun revealFirstFrame(reason: String) {
+        if (!awaitingVisibleFrame) return
+        val now = SystemClock.elapsedRealtime()
+        val wasReuse = reusePipelineSelected
+        awaitingVisibleFrame = false
+        firstFrameGateReleased = false
+        cancelFirstFrameReveal()
+        cancelFirstFrameGateTimeout()
+        clearReuseState()
+        _state.update { if (it.firstFrameReady) it else it.copy(firstFrameReady = true) }
+        firstVideoFramePresented = true
+        DiagLog.log(
+            "first-frame-gate",
+            "visible gen=$loadGeneration reason=$reason fg=$fgEnabled lsfgActive=$lsfgActive " +
+                "pushOk=${pushOkCount.get()} reuse=$wasReuse",
+        )
+        fun delta(from: Long, to: Long): Long =
+            if (from >= 0L && to >= from) to - from else -1L
+        DiagLog.log(
+            "switch-perf",
+            "gen=$loadGeneration mode=${switchMode} reason=${switchReason} " +
+                "loadToFileLoadedMs=${delta(switchStartAtMs, switchFileLoadedAtMs)} " +
+                "fileLoadedToGeomMs=${delta(switchFileLoadedAtMs, switchGeomAtMs)} " +
+                "geomToDecisionMs=${delta(switchGeomAtMs, switchDecisionAtMs)} " +
+                "decisionToFirstNewFrameMs=${delta(switchDecisionAtMs, switchFirstNewFrameAtMs)} " +
+                "firstNewFrameToRevealMs=${delta(switchFirstNewFrameAtMs, now)} " +
+                "totalMs=${delta(switchStartAtMs, now)} key=$switchKey revealReason=$reason",
+        )
+    }
+
+    private fun scheduleFirstFrameGateTimeout(generation: Int, delayMs: Long) {
         cancelFirstFrameGateTimeout()
         val runnable = Runnable {
             if (generation != loadGeneration) return@Runnable
             firstFrameGateTimeoutRunnable = null
-            if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout && !awaitingLsfgReady) {
-                return@Runnable
-            }
-            DiagLog.log(
-                "first-frame-gate",
-                "timeout gen=$generation geometryDone=${!awaitingFirstGeometry} layoutDone=${!awaitingSurfaceLayout} " +
-                    "lsfgDone=${!awaitingLsfgReady} forceRelease=true",
-            )
-            awaitingFirstGeometry = false
-            awaitingSurfaceLayout = false
-            awaitingLsfgReady = false
-            maybeReleaseFirstFrameGate("timeout", force = true)
+            onFirstFrameGateTimeout(generation)
         }
         firstFrameGateTimeoutRunnable = runnable
-        // [2026-12-29 起播闪烁第三次修复] 800ms -> 1800ms：覆盖 FXFG 冷启动与输出切换耗时
-        mainHandler.postDelayed(runnable, 1800L)
+        mainHandler.postDelayed(runnable, delayMs)
     }
+
+    /** [2027-01-01 冷启动形变修复] 超时只做安全回退，不再无条件 forceRelease 露出未对齐画面。 */
+    private fun onFirstFrameGateTimeout(generation: Int) {
+        if (generation != loadGeneration || !awaitingVisibleFrame) return
+        if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout && !awaitingLsfgReady) {
+            return
+        }
+        if (awaitingFirstGeometry) syncVideoParamsFromMpv()
+        val st = _state.value
+        val hasGeometry = st.videoWidth > 0 && st.videoHeight > 0
+        if (!hasGeometry) {
+            if (!hasVideoTrack()) {
+                DiagLog.log(
+                    "first-frame-gate",
+                    "timeout gen=$generation audio-only geometryTime out -> release",
+                )
+                awaitingFirstGeometry = false
+                awaitingSurfaceLayout = false
+                awaitingLsfgReady = false
+                maybeReleaseFirstFrameGate("timeout-audio-only", force = true)
+            } else {
+                DiagLog.log(
+                    "first-frame-gate",
+                    "timeout gen=$generation geometry-missing waiting layout/geometry (no force release)",
+                )
+                scheduleFirstFrameGateTimeout(generation, 1500L)
+            }
+            return
+        }
+        if (awaitingFirstGeometry) {
+            DiagLog.log(
+                "first-frame-gate",
+                "timeout gen=$generation geometry-pending retry",
+            )
+            scheduleFirstFrameGateTimeout(generation, 800L)
+            return
+        }
+        maybeCompleteSurfaceLayout()
+        if (awaitingSurfaceLayout) {
+            DiagLog.log(
+                "first-frame-gate",
+                "timeout gen=$generation layout-pending measured=${measuredSurfaceWidth}x$measuredSurfaceHeight " +
+                    "targetAspect=${gateTargetAspect()} (no force release)",
+            )
+            scheduleFirstFrameGateTimeout(generation, 1000L)
+            return
+        }
+        // 几何与真实布局已对齐，但 FXFG 仍在启动/未就绪：安全回退直出，继续由过渡层遮盖。
+        if (fgEnabled && (awaitingLsfgReady || lsfgStarting || pendingLsfgCommit != null || !lsfgActive)) {
+            DiagLog.log(
+                "first-frame-gate",
+                "timeout gen=$generation fg-fallback direct " +
+                    "awaitingLsfg=$awaitingLsfgReady starting=$lsfgStarting active=$lsfgActive",
+            )
+            lsfgAttemptKey = ""
+            stopLsfgInternal(detachMpv = false)
+            attachDirect()
+            cleanupCapture()
+            applySmoothing(false, force = true)
+            _state.update {
+                it.copy(
+                    lsfgActive = false,
+                    lsfgStarting = false,
+                    lsfgAutoPassthrough = false,
+                    lsfgMultiplier = 0,
+                    lsfgError = null,
+                )
+            }
+            clearAwaitingLsfgReady("timeout-direct-fallback")
+            awaitingLsfgReady = false
+            maybeReleaseFirstFrameGate("timeout-direct")
+            return
+        }
+        if (awaitingLsfgReady) awaitingLsfgReady = false
+        DiagLog.log(
+            "first-frame-gate",
+            "timeout gen=$generation geometry=${st.videoWidth}x${st.videoHeight}@${st.videoRotation} " +
+                "layout=${measuredSurfaceWidth}x$measuredSurfaceHeight -> release",
+        )
+        maybeReleaseFirstFrameGate("timeout-ready", force = true)
+    }
+
+    private fun hasVideoTrack(): Boolean = runCatching {
+        val count = propInt("track-list/count") ?: 0
+        for (i in 0 until count) {
+            if (propStr("track-list/$i/type") == "video") return@runCatching true
+        }
+        false
+    }.getOrDefault(false)
 
     private fun gateTargetAspect(): Float? {
         val st = _state.value
@@ -2508,8 +3328,10 @@ object MpvController {
     }
 
     /** 当几何已提交且当前 SurfaceView 尺寸与目标比例匹配（相对误差 ≤3%）时解除布局等待。 */
-    private fun maybeCompleteSurfaceLayout(width: Int, height: Int) {
+    private fun maybeCompleteSurfaceLayout() {
         if (awaitingFirstGeometry || !awaitingSurfaceLayout) return
+        val width = measuredSurfaceWidth
+        val height = measuredSurfaceHeight
         if (width <= 0 || height <= 0) return
         if (!surfaceLayoutMatchesGateTarget(width, height)) return
         awaitingSurfaceLayout = false
@@ -2520,27 +3342,138 @@ object MpvController {
         maybeReleaseFirstFrameGate("surface-ready")
     }
 
-    /** 仅当几何、布局与 FXFG（若开启）均就绪（或超时强制放行）时撤除黑幕并恢复播放。 */
+    /** 仅当几何、布局与 FXFG（若开启）均就绪时恢复播放并等待真实首帧揭幕。 */
     private fun maybeReleaseFirstFrameGate(reason: String, force: Boolean = false) {
         if (!force && (awaitingFirstGeometry || awaitingSurfaceLayout || awaitingLsfgReady)) return
+        // [2027-01-01 冷启动形变修复] FXFG 正在启动/待提交时绝不允许按直出路径提前揭幕。
+        if (fgEnabled && (lsfgStarting || pendingLsfgCommit != null)) return
+        if (firstFrameGateReleased || reuseGateReleasePending) return
         if (_state.value.firstFrameReady && !awaitingFirstGeometry && !awaitingSurfaceLayout && !awaitingLsfgReady) {
             return
         }
+        if (reusePipelineSelected) {
+            // [2027-01-01 切集提速] load 时已临时解绑输出，旧 present 队列立即失效；
+            // 仅给解绑生效留极短确认窗口（正常 load+FILE_LOADED 已远超该窗口），随后直接恢复新集。
+            if (reuseGateReleasePending) return
+            val elapsed = SystemClock.elapsedRealtime() - switchStartAtMs
+            val waitMs = 30L - elapsed
+            if (waitMs > 0L) {
+                reuseGateReleasePending = true
+                mainHandler.postDelayed({
+                    reuseGateReleasePending = false
+                    if (initialized && awaitingVisibleFrame && !firstFrameGateReleased) {
+                        maybeReleaseFirstFrameGate(reason)
+                    }
+                }, waitMs)
+                return
+            }
+            performFirstFrameGateRelease(reason, baselinePosted = -1L)
+            return
+        }
+        performFirstFrameGateRelease(reason, baselinePosted = -1L)
+    }
+
+    private fun performFirstFrameGateRelease(reason: String, baselinePosted: Long) {
+        if (firstFrameGateReleased) return
         cancelFirstFrameGateTimeout()
+        firstFrameGateReleased = true
         val resume = autoResumeAfterGeometry
         autoResumeAfterGeometry = false
+        if (!awaitingVisibleFrame) {
+            // Gate 可能由用户操作提前放行且未经过 load 的 waiting 标记，兜底直接显示
+            awaitingVisibleFrame = true
+        }
+        if (reusePipelineSelected && resume) {
+            // 重新绑定当前显示 Surface（新比例热重绑）；旧集输出已在解绑期间被丢弃
+            val display = displaySurface
+            if (display != null && display.isValid) {
+                hotRebindOutputSurface(
+                    display,
+                    max(displayWidth, 1),
+                    max(displayHeight, 1),
+                    sameSurface = true,
+                    capW = lsfgWidth,
+                    capH = lsfgHeight,
+                )
+            }
+            reuseOutputDetached = false
+            val baseline = if (baselinePosted >= 0L) {
+                baselinePosted
+            } else {
+                LsfgFramegen.stats()?.posted ?: 0L
+            }
+            reuseBaselinePosted = baseline
+            reuseNewFrameCount.set(0)
+            reuseNeedsReset = true
+            reuseRevealScheduled = false
+            reuseRevealPending = true
+            // 先恢复 mpv 播放，再放开捕获帧（暂停期间旧帧被 drop），首帧合成时间戳强制 >500ms 以触发原生光流 reset
+            runCatching { mpvCore.setPropertyBoolean("pause", false) }
+            _state.update { it.copy(paused = false, playing = true) }
+            // [2027-01-01 插帧提速] 切集恢复后立即解除 bypass，不等 180ms 延迟，新集首帧即带插帧
+            restoreSmoothingImmediately()
+            dropCaptureFrames = false
+            scheduleReuseWatchdog(loadGeneration, 900L)
+            DiagLog.log(
+                "first-frame-gate",
+                "release gen=$loadGeneration reason=$reason fg=$fgEnabled lsfgActive=$lsfgActive " +
+                    "reuse=true baselinePosted=$baseline newFrames=0",
+            )
+            return
+        }
+        if (reusePipelineSelected && !resume) {
+            // 门控期间用户明确暂停：复用等待新帧会卡住，安全回退直出并保持暂停画面
+            DiagLog.log(
+                "switch-perf",
+                "gen=$loadGeneration mode=abort reason=manual-pause-fallback-direct",
+            )
+            reusePipelineSelected = false
+            reuseRevealPending = false
+            reusePipelineEligible = false
+            dropCaptureFrames = false
+            lsfgAttemptKey = ""
+            awaitingLsfgReady = false
+            stopLsfgInternal(detachMpv = false)
+            attachDirect()
+            cleanupCapture()
+            applySmoothing(false, force = true)
+            _state.update {
+                it.copy(
+                    lsfgActive = false,
+                    lsfgStarting = false,
+                    lsfgAutoPassthrough = false,
+                    lsfgMultiplier = 0,
+                    lsfgError = null,
+                )
+            }
+            switchMode = "rebuild"
+            switchReason = "manual-pause-fallback-direct"
+        }
         if (resume) {
             runCatching { mpvCore.setPropertyBoolean("pause", false) }
-            _state.update { it.copy(firstFrameReady = true, paused = false, playing = true) }
+            _state.update { it.copy(paused = false, playing = true) }
+            if (fgEnabled) restoreSmoothingImmediately()
         } else {
             // 门控期间用户明确暂停：撤除幕布但保持暂停，避免错误显示为播放中
             runCatching { mpvCore.setPropertyBoolean("pause", true) }
-            _state.update { it.copy(firstFrameReady = true, paused = true) }
+            _state.update { it.copy(paused = true) }
+        }
+        // [2027-01-01 闪烁修复] 先恢复解码/FXFG 首帧但仍保持黑幕：
+        // - FXFG 路径：等待首个真实捕获帧（pushOk）后 120ms 再揭幕；
+        // - 直出路径：留 120ms 让首帧先渲染；均有 fallback 防止卡死。
+        if (fgEnabled && lsfgActive) {
+            // [2027-01-01 稳定优先] 恢复经过验证的 120ms 首帧稳定窗口：
+            // 不同比例切换时布局/输出 swapchain 重绑刚完成，过早揭幕会露出变形过渡帧。
+            if (pushOkCount.get() > 0) scheduleRevealFirstFrame(120L, "capture-ready")
+            scheduleRevealFallback(900L)
+        } else {
+            scheduleRevealFirstFrame(120L, "direct-frame")
+            scheduleRevealFallback(600L)
         }
         DiagLog.log(
             "first-frame-gate",
             "release gen=$loadGeneration reason=$reason fg=$fgEnabled lsfgActive=$lsfgActive " +
-                "force=$force autoResume=$resume",
+                "reuse=false autoResume=$resume waitingVisible=$awaitingVisibleFrame",
         )
     }
 
@@ -2562,11 +3495,39 @@ object MpvController {
         }
         pendingVideoRotation = rot
         if (pendingVideoW > 0 && pendingVideoH > 0) {
-            mainHandler.removeCallbacks(videoParamsCommitRunnable)
-            commitPendingVideoParams()
+            if (firstVideoFramePresented) {
+                mainHandler.removeCallbacks(videoParamsCommitRunnable)
+                commitPendingVideoParams()
+            } else {
+                // [2027-01-01 冷启动提速] 首次播放 180ms 几何稳定防抖期间提前预热 FXFG，
+                // 若后续几何/旋转变化则按新尺寸重启预热，最终 commit 仍只使用稳定几何。
+                maybePrewarmColdLsfg()
+                // 首次播放：重置稳定计时，连续 180ms 无新几何/旋转信号后才原子提交
+                scheduleVideoParamsCommit()
+            }
         } else {
             scheduleVideoParamsCommit()
         }
+    }
+
+    private fun maybePrewarmColdLsfg() {
+        if (firstVideoFramePresented || !awaitingFirstGeometry || !geometrySyncSeenForLoad) return
+        if (!fgEnabled || fgFillDisplay || lsfgActive) return
+        if (pendingVideoW <= 0 || pendingVideoH <= 0) return
+        val multiplier = effectiveMultiplier()
+        if (multiplier < 2) return
+        val rot = normalizeVideoRotation(pendingVideoRotation)
+        val (cw, ch) = computeCaptureSize(pendingVideoW, pendingVideoH, rot)
+        if (speculativeCaptureW == cw && speculativeCaptureH == ch && lsfgStarting) return
+        DiagLog.log(
+            "switch-perf",
+            "gen=$loadGeneration phase=prewarm capture=${cw}x$ch mult=${multiplier}x " +
+                "prev=${speculativeCaptureW}x$speculativeCaptureH",
+        )
+        lsfgAttemptKey = framegenKey(multiplier, cw, ch)
+        startLsfg(multiplier, cw, ch)
+        speculativeCaptureW = cw
+        speculativeCaptureH = ch
     }
 
     private fun propInt(name: String): Int? = runCatching { mpvCore.getPropertyInt(name) }.getOrNull()
@@ -2575,6 +3536,11 @@ object MpvController {
 
     fun setFrameGenRuntime(config: FrameGenConfig) {
         val normalized = config.copy(multiplier = config.multiplier.coerceIn(2, 6))
+        // [2027-01-01 冷启动形变修复] 若配置在首次 load/门控期间才生效，开启 FXFG 时必须重新拉齐等待标记，
+        // 防止 awaitingLsfgReady=false 导致直出画面提前揭幕。
+        if (normalized.enabled && awaitingVisibleFrame && !firstFrameGateReleased) {
+            awaitingLsfgReady = true
+        }
         fgEnabled = normalized.enabled
         fgMultiplier = normalized.multiplier
         fgFillDisplay = normalized.fillDisplay
@@ -2654,6 +3620,14 @@ object MpvController {
         if (!initialized || !fgEnabled) return
         mainHandler.removeCallbacks(restoreSmoothing)
         mainHandler.postDelayed(restoreSmoothing, delayMs)
+    }
+
+    /** [2027-01-01 插帧提速] 首帧门控放行后立即结束暂停态的 bypass，不必等待 180ms 延迟。 */
+    private fun restoreSmoothingImmediately() {
+        if (!initialized || !fgEnabled) return
+        mainHandler.removeCallbacks(restoreSmoothing)
+        smoothingSuspended = false
+        applySmoothing(true, force = true)
     }
 
     /**

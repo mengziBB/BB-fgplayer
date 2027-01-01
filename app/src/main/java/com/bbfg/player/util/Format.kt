@@ -40,8 +40,10 @@ object NaturalNameComparator : Comparator<String> {
     }
 
     override fun compare(a: String, b: String): Int {
-        // [2027-01-01] 纯 ASCII/数字自然排序走 Rust；中文等非 ASCII 由 native 返回哨兵后回退 Collator
-        RustCoreBridge.naturalCompare(a, b)?.let { return it }
+        // [2027-01-01 优化 06] 仅纯 ASCII 走 Rust；含中文/非 ASCII 直接走本地 Collator，避免无效 JNI 往返
+        if (isAscii(a) && isAscii(b)) {
+            RustCoreBridge.naturalCompare(a, b)?.let { return it }
+        }
         val c = collator.get()!!
         var i = 0
         var j = 0
@@ -74,6 +76,13 @@ object NaturalNameComparator : Comparator<String> {
             }
         }
         return (a.length - i) - (b.length - j)
+    }
+
+    private fun isAscii(s: String): Boolean {
+        for (i in 0 until s.length) {
+            if (s[i].code > 0x7F) return false
+        }
+        return true
     }
 }
 

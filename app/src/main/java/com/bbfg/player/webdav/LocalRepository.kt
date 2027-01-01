@@ -33,6 +33,8 @@ object LocalRepository {
         override fun sizeOf(key: String, value: Bitmap): Int = maxOf(1, value.byteCount / 1024)
     }
     private val thumbLoadSemaphore = Semaphore(permits = 4)
+    // [2027-01-01 优化 05] 视频目录名 LRU 缓存：历史/媒体库列表避免每行重复查询 MediaStore/SAF
+    private val folderNameCache = LruCache<String, String>(256)
 
     private data class BucketAgg(
         val id: String,
@@ -257,9 +259,10 @@ object LocalRepository {
         }
 
     // [2026-12-28] 解析视频所在完整设备目录地址，用于媒体库列表模式与播放历史页显示
-    suspend fun findFolderNameForVideo(context: Context, videoUrl: String): String? =
-        withContext(Dispatchers.IO) {
-            if (videoUrl.isBlank()) return@withContext null
+    suspend fun findFolderNameForVideo(context: Context, videoUrl: String): String? {
+        if (videoUrl.isBlank()) return null
+        folderNameCache.get(videoUrl)?.let { return it }
+        val resolved = withContext(Dispatchers.IO) {
             when {
                 videoUrl.startsWith("content://") -> {
                     val uri = runCatching { Uri.parse(videoUrl) }.getOrNull()
@@ -319,6 +322,9 @@ object LocalRepository {
                 else -> null
             }
         }
+        if (!resolved.isNullOrBlank()) folderNameCache.put(videoUrl, resolved)
+        return resolved
+    }
 
     // [PATCH-07] 异步加载视频缩略图（带内存 LruCache）
     suspend fun loadVideoThumbnail(context: Context, videoUrl: String): Bitmap? =

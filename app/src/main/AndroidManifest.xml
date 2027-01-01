@@ -61,6 +61,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- [2027-01-01 分享功能] 只读流式分享当前本地视频，一次性短时 token，不复制大文件 -->
+        <provider
+            android:name=".share.SharedVideoProvider"
+            android:authorities="${applicationId}.sharevideo"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
 </manifest>

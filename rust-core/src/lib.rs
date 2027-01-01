@@ -118,12 +118,46 @@ pub extern "system" fn Java_com_bbfg_player_nativecore_RustCoreBridge_nativePare
     })
 }
 
+/// [2027-01-01 优化 07] 直接返回每条 WebDAV 记录（字段以 NUL 分隔）的字符串数组，
+/// 避免 Rust 序列化 JSON 后 Kotlin 再用 org.json 二次解析。
+fn encode_dav_entry(entry: &webdav_xml::DavEntry) -> String {
+    // XML 1.0 文本中不会出现 NUL，可安全作为字段分隔符
+    format!(
+        "{}\0{}\0{}\0{}\0{}",
+        entry.href,
+        entry.display_name.as_deref().unwrap_or(""),
+        entry.size,
+        if entry.is_directory { 1 } else { 0 },
+        entry.last_modified
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodable_dav_entry_fields_are_nul_separated() {
+        let entry = webdav_xml::DavEntry {
+            href: "/dav/Movies/".to_string(),
+            display_name: Some("电影".to_string()),
+            size: 42,
+            is_directory: true,
+            last_modified: "Wed, 01 Jan 2027 00:00:00 GMT".to_string(),
+        };
+        assert_eq!(
+            encode_dav_entry(&entry),
+            "/dav/Movies/\x00电影\x0042\x001\x00Wed, 01 Jan 2027 00:00:00 GMT"
+        );
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_bbfg_player_nativecore_RustCoreBridge_nativeParseWebDavXml<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     xml: JString<'local>,
-) -> jstring {
+) -> jobjectArray {
     guard(std::ptr::null_mut(), || {
         let input: String = match env.get_string(&xml) {
             Ok(s) => s.into(),
@@ -133,12 +167,24 @@ pub extern "system" fn Java_com_bbfg_player_nativecore_RustCoreBridge_nativePars
             Ok(v) => v,
             Err(_) => return std::ptr::null_mut(),
         };
-        let json = match serde_json::to_string(&entries) {
-            Ok(v) => v,
+        let arr = match env.new_object_array(
+            entries.len() as jint,
+            "java/lang/String",
+            JObject::null(),
+        ) {
+            Ok(a) => a,
             Err(_) => return std::ptr::null_mut(),
         };
-        env.new_string(json)
-            .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        for (i, entry) in entries.iter().enumerate() {
+            let encoded = encode_dav_entry(entry);
+            let js = match env.new_string(encoded) {
+                Ok(s) => s,
+                Err(_) => return std::ptr::null_mut(),
+            };
+            if env.set_object_array_element(&arr, i as jint, js).is_err() {
+                return std::ptr::null_mut();
+            }
+        }
+        arr.into_raw()
     })
 }

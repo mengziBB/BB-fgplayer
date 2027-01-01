@@ -1,8 +1,11 @@
 package com.bbfg.player.util
 
+import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,7 +58,13 @@ object DiagLog {
         logDir = base
 
         val marker = File(base, "session.open")
-        previousRunCrashed = marker.exists()
+        val hadMarker = marker.exists()
+        // [2027-01-01 优化 08] API 30+ 使用系统进程退出原因区分真正崩溃与后台正常回收，避免误报/漏报
+        previousRunCrashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            detectPreviousCrash(context) ?: hadMarker
+        } else {
+            hadMarker
+        }
         runCatching { marker.writeText(timestamp()) }
         sessionMarker = marker
 
@@ -81,6 +90,13 @@ object DiagLog {
 
     fun log(tag: String, message: String) {
         val file = currentFile ?: return
+        // [2027-01-01 切集提速诊断] 仅低频率链路日志同步镜像到 logcat，便于 USB 抓取精确时序；
+        // 仍按既有脱敏规则处理，不输出高频抓帧日志。
+        when (tag) {
+            "switch-perf" -> runCatching { Log.i("bbfg-switch-perf", redact(message)) }
+            "first-frame-gate", "lsfg", "video-geom" ->
+                runCatching { Log.i("bbfg-flow", "${tag}: ${redact(message)}") }
+        }
         runCatching {
             writer.execute { appendLine(file, tag, message) }
         }
@@ -116,6 +132,19 @@ object DiagLog {
     fun log(tag: String, error: Throwable) {
         log(tag, error.stackTraceToString())
     }
+
+    /** API 30+ 查询最近一次进程退出原因；仅将 Java/native 崩溃、ANR、信号终止视为异常退出。 */
+    private fun detectPreviousCrash(context: Context): Boolean? = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+        val processName = context.applicationInfo.processName
+        val info = am.getHistoricalProcessExitReasons(context.packageName, 0, 5)
+            .firstOrNull { it.processName == processName }
+            ?: return false
+        info.reason == ApplicationExitInfo.REASON_CRASH ||
+            info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+            info.reason == ApplicationExitInfo.REASON_ANR ||
+            info.reason == ApplicationExitInfo.REASON_SIGNALED
+    }.getOrNull()
 
     fun markClean() {
         if (cleanMarked) return
@@ -325,11 +354,13 @@ object DiagLog {
         }
 
     private fun redact(text: String): String {
-        if (text.indexOf('=') < 0 && text.indexOf(':') < 0 && text.indexOf('?') < 0) {
-            return text
-        }
-        var out = redactKeyValue.replace(text, "\$1=***")
-        out = redactQuery.replace(out, "?<redacted>")
+        val hasAssign = text.indexOf('=') >= 0 || text.indexOf(':') >= 0
+        val hasQuery = text.indexOf('?') >= 0
+        if (!hasAssign && !hasQuery) return text
+        // [2027-01-01 优化 08] 按实际分隔符快速路径，只执行命中的正则
+        var out = text
+        if (hasAssign) out = redactKeyValue.replace(out, "\$1=***")
+        if (out.indexOf('?') >= 0) out = redactQuery.replace(out, "?<redacted>")
         return out
     }
 

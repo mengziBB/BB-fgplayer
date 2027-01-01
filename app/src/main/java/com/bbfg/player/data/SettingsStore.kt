@@ -2,6 +2,8 @@ package com.bbfg.player.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,14 +21,26 @@ class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("lsfg_prefs", Context.MODE_PRIVATE)
 
-    // [2027-01-01 优化 06] 历史/播放列表内存缓存：避免每次读取都全量解析 JSON，写入后同步更新缓存
+    // [2027-01-01 优化 06/04] 常用集合内存缓存：避免每次读取都全量解析 JSON，写入后同步更新缓存
     private var historyCache: List<HistoryEntry>? = null
     private var playlistsCache: List<Playlist>? = null
+    private var connectionsCache: List<WebDavConnection>? = null
+    private var localRootsCache: List<LocalRoot>? = null
+    private var macrosCache: List<CustomMacro>? = null
+    private var excludedFoldersCache: List<ExcludedVideoFolder>? = null
+    private var skipScopesCache: JSONObject? = null
+    private val authHeaderCache = HashMap<String, String>()
 
     // ---------------- WebDAV connections ----------------
+    @Synchronized
     fun connections(): List<WebDavConnection> {
-        val raw = prefs.getString(KEY_CONNECTIONS, null) ?: return emptyList()
-        return runCatching {
+        connectionsCache?.let { return it }
+        val raw = prefs.getString(KEY_CONNECTIONS, null)
+        if (raw.isNullOrBlank()) {
+            connectionsCache = emptyList()
+            return emptyList()
+        }
+        val parsed = runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
@@ -40,9 +54,14 @@ class SettingsStore(context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+        connectionsCache = parsed
+        return parsed
     }
 
+    @Synchronized
     fun saveConnections(list: List<WebDavConnection>) {
+        connectionsCache = list
+        authHeaderCache.clear()
         val arr = JSONArray()
         list.forEach { c ->
             arr.put(
@@ -59,6 +78,7 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_CONNECTIONS, arr.toString()).apply()
     }
 
+    @Synchronized
     fun upsertConnection(conn: WebDavConnection) {
         val list = connections().toMutableList()
         val idx = list.indexOfFirst { it.id == conn.id }
@@ -66,6 +86,7 @@ class SettingsStore(context: Context) {
         saveConnections(list)
     }
 
+    @Synchronized
     fun deleteConnection(id: String) {
         saveConnections(connections().filterNot { it.id == id })
         if (lastConnectionId() == id) setLastConnectionId(null)
@@ -84,9 +105,15 @@ class SettingsStore(context: Context) {
     }
 
     // ---------------- Local media roots (SAF) ----------------
+    @Synchronized
     fun localRoots(): List<LocalRoot> {
-        val raw = prefs.getString(KEY_LOCAL_ROOTS, null) ?: return emptyList()
-        return runCatching {
+        localRootsCache?.let { return it }
+        val raw = prefs.getString(KEY_LOCAL_ROOTS, null)
+        if (raw.isNullOrBlank()) {
+            localRootsCache = emptyList()
+            return emptyList()
+        }
+        val parsed = runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
@@ -97,9 +124,13 @@ class SettingsStore(context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+        localRootsCache = parsed
+        return parsed
     }
 
+    @Synchronized
     fun saveLocalRoots(list: List<LocalRoot>) {
+        localRootsCache = list
         val arr = JSONArray()
         list.forEach { r ->
             arr.put(
@@ -113,6 +144,7 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_LOCAL_ROOTS, arr.toString()).apply()
     }
 
+    @Synchronized
     fun upsertLocalRoot(root: LocalRoot) {
         val list = localRoots().toMutableList()
         val idx = list.indexOfFirst { it.id == root.id || it.treeUri == root.treeUri }
@@ -120,15 +152,22 @@ class SettingsStore(context: Context) {
         saveLocalRoots(list)
     }
 
+    @Synchronized
     fun deleteLocalRoot(id: String) {
         saveLocalRoots(localRoots().filterNot { it.id == id })
         if (lastSourceKey() == "l:$id") setLastSourceKey(null)
     }
 
     // ---------------- Excluded device-video folders (PATCH-11) ----------------
+    @Synchronized
     fun excludedVideoFolders(): List<ExcludedVideoFolder> {
-        val raw = prefs.getString(KEY_EXCLUDED_VIDEO_FOLDERS, null) ?: return emptyList()
-        return runCatching {
+        excludedFoldersCache?.let { return it }
+        val raw = prefs.getString(KEY_EXCLUDED_VIDEO_FOLDERS, null)
+        if (raw.isNullOrBlank()) {
+            excludedFoldersCache = emptyList()
+            return emptyList()
+        }
+        val parsed = runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -140,9 +179,13 @@ class SettingsStore(context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+        excludedFoldersCache = parsed
+        return parsed
     }
 
+    @Synchronized
     private fun saveExcludedVideoFolders(list: List<ExcludedVideoFolder>) {
+        excludedFoldersCache = list
         val arr = JSONArray()
         list.forEach { f ->
             arr.put(
@@ -170,7 +213,9 @@ class SettingsStore(context: Context) {
     fun excludedVideoFolderIds(): Set<String> = excludedVideoFolders().map { it.id }.toSet()
 
     // ---------------- Custom macros ----------------
+    @Synchronized
     fun macros(): List<CustomMacro> {
+        macrosCache?.let { return it }
         val raw = prefs.getString(KEY_MACROS, null)
         if (raw == null) {
             val defaults = defaultMacros()
@@ -255,7 +300,9 @@ class SettingsStore(context: Context) {
     private fun normalizeMacroCommand(command: String): String =
         command.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
 
+    @Synchronized
     fun saveMacros(list: List<CustomMacro>) {
+        macrosCache = list
         val arr = JSONArray()
         list.forEach { m ->
             arr.put(
@@ -398,19 +445,26 @@ class SettingsStore(context: Context) {
         prefs.edit().remove(KEY_HISTORY).apply()
     }
 
+    @Synchronized
     fun headersForSourceKey(key: String?): Map<String, String> {
         if (key.isNullOrBlank() || !key.startsWith("w:")) return emptyMap()
         val id = key.removePrefix("w:")
         val conn = connections().firstOrNull { it.id == id } ?: return emptyMap()
         if (conn.anonymous || conn.username.isBlank()) return emptyMap()
-        return mapOf(
-            "Authorization" to Credentials.basic(
-                conn.username,
-                passwordOf(conn),
-                Charsets.UTF_8,
-            ),
+        val cached = authHeaderCache[id]
+        if (cached != null) return mapOf("Authorization" to cached)
+        val header = Credentials.basic(
+            conn.username,
+            passwordOf(conn),
+            Charsets.UTF_8,
         )
+        authHeaderCache[id] = header
+        return mapOf("Authorization" to header)
     }
+
+    /** [2027-01-01 优化 04] 供 UI 点击/起播路径调用，把 Keystore 解密与 Basic 生成放到 IO 线程。 */
+    suspend fun headersForSourceKeyAsync(key: String?): Map<String, String> =
+        withContext(Dispatchers.IO) { headersForSourceKey(key) }
 
     // ---------------- Frame rate overlay ----------------
     fun fpsOverlayEnabled(): Boolean = prefs.getBoolean(KEY_FPS_OVERLAY, true)
@@ -711,9 +765,15 @@ class SettingsStore(context: Context) {
     }
 
     // [2026-12-29] 作用域版跳过配置：仅对当前目录 / 当前播放列表生效，其他作用域默认关闭且使用默认时长
-    private fun loadSkipScopes(): JSONObject = runCatching {
-        JSONObject(prefs.getString(KEY_SKIP_SCOPES, "{}") ?: "{}")
-    }.getOrElse { JSONObject() }
+    @Synchronized
+    private fun loadSkipScopes(): JSONObject {
+        skipScopesCache?.let { return it }
+        val parsed = runCatching {
+            JSONObject(prefs.getString(KEY_SKIP_SCOPES, "{}") ?: "{}")
+        }.getOrElse { JSONObject() }
+        skipScopesCache = parsed
+        return parsed
+    }
 
     fun skipScopeConfig(scopeKey: String): SkipScopeConfig {
         if (scopeKey.isBlank()) return SkipScopeConfig()
@@ -738,6 +798,7 @@ class SettingsStore(context: Context) {
                 put("outroSec", config.outroSec.coerceIn(0, 600))
             },
         )
+        skipScopesCache = root
         prefs.edit().putString(KEY_SKIP_SCOPES, root.toString()).apply()
     }
 

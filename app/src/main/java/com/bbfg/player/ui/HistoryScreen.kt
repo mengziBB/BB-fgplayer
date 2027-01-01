@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import com.bbfg.player.ui.theme.liquidGlassSurface
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatTime
 import com.bbfg.player.webdav.LocalRepository
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -73,6 +75,7 @@ fun HistoryScreen(
 ) {
     val context = LocalContext.current
     val store = remember { (context.applicationContext as LsfgApp).settings }
+    val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf(store.history()) }
     var query by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
@@ -233,16 +236,19 @@ fun HistoryScreen(
                             } else {
                                 entry.position
                             }
-                            onPlay(
-                                PlayerRequest(
-                                    title = entry.title,
-                                    url = entry.url,
-                                    headers = store.headersForSourceKey(entry.sourceKey),
-                                    subtitles = emptyList(),
-                                    sourceKey = entry.sourceKey,
-                                    startPosition = resumePosition,
-                                ),
-                            )
+                            scope.launch {
+                                val headers = store.headersForSourceKeyAsync(entry.sourceKey)
+                                onPlay(
+                                    PlayerRequest(
+                                        title = entry.title,
+                                        url = entry.url,
+                                        headers = headers,
+                                        subtitles = emptyList(),
+                                        sourceKey = entry.sourceKey,
+                                        startPosition = resumePosition,
+                                    ),
+                                )
+                            }
                         },
                         onDelete = {
                             store.removeHistory(entry.url)
@@ -273,6 +279,11 @@ fun HistoryScreen(
     }
 }
 
+private val historyDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+}
+
 @Composable
 private fun HistoryRow(
     entry: HistoryEntry,
@@ -290,7 +301,8 @@ private fun HistoryRow(
     } else {
         0
     }
-    val date = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(entry.updatedAt))
+    // [2027-01-01 优化 05] 复用 ThreadLocal 日期格式器，避免每行/每次重组新建
+    val date = historyDateFormat.get()!!.format(Date(entry.updatedAt))
     val palette = rememberLiquidGlassPalette()
     val detail = buildString {
         if (entry.duration > 0) {
