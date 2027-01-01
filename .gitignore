@@ -29,6 +29,9 @@ keystore.properties
 .vscode/
 .DS_Store
 
+# Rust build output
+rust-core/target/
+
 # Local logs / internal drafts / archived notes (kept locally only, never commit)
 *.log
 CHANGELOG_DRAFT.md

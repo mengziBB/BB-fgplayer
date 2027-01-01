@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import com.bbfg.player.data.MediaEntry
+import com.bbfg.player.util.parentPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -291,14 +292,14 @@ object LocalRepository {
                 videoUrl.startsWith("file://") -> {
                     runCatching {
                         val path = Uri.parse(videoUrl).path ?: return@runCatching null
-                        path.trimEnd('/').substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                        parentPath(path).takeIf { it.isNotBlank() }
                     }.getOrNull()
                 }
                 videoUrl.startsWith("http://") || videoUrl.startsWith("https://") -> {
                     runCatching {
                         val parsed = Uri.parse(videoUrl)
                         val path = parsed.path ?: return@runCatching null
-                        val parent = path.trimEnd('/').substringBeforeLast('/', "")
+                        val parent = parentPath(path)
                         val decoded = Uri.decode(parent)
                         val scheme = parsed.scheme.orEmpty()
                         val authority = parsed.authority.orEmpty()

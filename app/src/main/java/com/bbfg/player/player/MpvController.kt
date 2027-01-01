@@ -56,6 +56,28 @@ object MpvController {
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
+    // [2027-01-01 P0-2] 独立轻量进度流：仅进度条/当前时间订阅，避免 time-pos 高频触发整页重组
+    private val _positionFlow = MutableStateFlow(0.0)
+    val positionFlow: StateFlow<Double> = _positionFlow.asStateFlow()
+    @Volatile private var lastPositionSec = 0.0
+    @Volatile private var controlsVisibleForPerf = false
+    private var lastPositionFlowEmitAt = 0L
+    private var lastStatePositionEmitAt = 0L
+
+    /** 控制条可见性提示：可见时 positionFlow / state.position 按 ~200ms 推送，隐藏时降至 ≥1000ms。 */
+    fun setControlsVisibleForPerf(visible: Boolean) {
+        controlsVisibleForPerf = visible
+    }
+
+    /** 最新精确播放进度（秒）：供 A-B 循环、跳过片头片尾、历史保存与单曲循环等使用。 */
+    fun currentPositionSec(): Double = lastPositionSec
+
+    private fun resetPositionTracking(value: Double = 0.0) {
+        lastPositionSec = value
+        _positionFlow.value = value
+        lastPositionFlowEmitAt = 0L
+        lastStatePositionEmitAt = 0L
+    }
 
     private var initialized = false
     private var created = false
@@ -111,6 +133,9 @@ object MpvController {
     private val pushErrCount = AtomicInteger()
     private val capErrLogCount = AtomicInteger()
     @Volatile private var captureSurfaceHash = 0
+    // [2027-01-01 P0-1] GPU-only ImageReader usage 失败后自动回退到带 CPU_READ_OFTEN 的兼容 usage
+    @Volatile private var forceLegacyCaptureUsage = false
+    @Volatile private var captureUsageFallbackReason = ""
     private var lsfgExecutor: ExecutorService? = null
     @Volatile private var lsfgActive = false
     @Volatile private var lsfgStarting = false
@@ -185,8 +210,7 @@ object MpvController {
                     }
                     statsLogTicks++
                     if (statsLogTicks % 5 == 0) {
-                        DiagLog.log(
-                            "lsfg-stats",
+                        DiagLog.logLazy("lsfg-stats") {
                             "display=${displayWidth}x$displayHeight " +
                                 "capture=${lsfgWidth}x$lsfgHeight " +
                                 "mult=${lsfgMultiplier}x generated=${snap.generated} " +
@@ -194,9 +218,9 @@ object MpvController {
                                 "latency=${"%.1f".format(snap.latencyMs)}ms " +
                                 "queue=${"%.1f".format(snap.queueMs)}ms " +
                                 "flow=${"%.2f".format(snap.flowMs)}ms " +
-                                "fusion=${"%.2f".format(snap.fusionMs)}ms",
-                        )
-                        DiagLog.log("lsfg-diag", LsfgFramegen.swapchainDiag())
+                                "fusion=${"%.2f".format(snap.fusionMs)}ms"
+                        }
+                        DiagLog.logLazy("lsfg-diag") { LsfgFramegen.swapchainDiag() }
                     }
                 }
             }
@@ -208,7 +232,7 @@ object MpvController {
         override fun logMessage(prefix: String, level: Int, text: String) {
             if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_INFO) {
                 val tag = if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) "mpv/error" else "mpv/info"
-                DiagLog.log(tag, "$prefix: $text")
+                DiagLog.logLazy(tag) { "$prefix: $text" }
             }
             if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) Log.e(TAG, "$prefix: $text")
         }
@@ -1007,6 +1031,7 @@ object MpvController {
             0L
         }
         executor().execute {
+            val setupStartNs = SystemClock.elapsedRealtime()
             val thread = HandlerThread("lsfg-capture").apply { start() }
             cbCount.set(0)
             nullImgCount.set(0)
@@ -1015,37 +1040,96 @@ object MpvController {
             pushErrCount.set(0)
             capErrLogCount.set(0)
             captureSurfaceHash = 0
-            val captureUsage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
-                HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
-                HardwareBuffer.USAGE_CPU_READ_OFTEN
+            // [2027-01-01 P0-1] 默认纯 GPU 用途（移除冗余 USAGE_CPU_READ_OFTEN），失败自动回退旧 usage
+            val gpuOnlyUsage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
+                HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
+            val legacyUsage = gpuOnlyUsage or HardwareBuffer.USAGE_CPU_READ_OFTEN
+            val forcedLegacy = forceLegacyCaptureUsage
+            var actualUsage = if (forcedLegacy) legacyUsage else gpuOnlyUsage
+            var usageFallbackReason: String? = if (forcedLegacy) {
+                "persisted:${captureUsageFallbackReason.ifBlank { "legacy" }}"
+            } else {
+                null
+            }
             val reader = try {
                 // RGBA_8888 (0x1) is intentional and must stay in sync with the
-                // egl-output-format=rgba8 fallback injected in ensureInit();
-                // the capture buffer is consumed as an opaque HardwareBuffer
-                // by the prebuilt native library, never as CPU planes.
-                ImageReader.newInstance(
+                // egl-output-format=rgba8 fallback injected in ensureInit().
+                fun createReader(usage: Long): ImageReader = ImageReader.newInstance(
                     captureW,
                     captureH,
                     PixelFormat.RGBA_8888,
                     5,
-                    captureUsage,
-                ).also { r ->
-                    val surfaceHash = System.identityHashCode(r.surface)
-                    captureSurfaceHash = surfaceHash
+                    usage,
+                )
+                val created = try {
+                    createReader(actualUsage)
+                } catch (t: Throwable) {
+                    if (forcedLegacy) throw t
+                    actualUsage = legacyUsage
+                    usageFallbackReason =
+                        "create:${t.javaClass.simpleName}:${t.message ?: "unknown"}"
+                    forceLegacyCaptureUsage = true
+                    captureUsageFallbackReason = usageFallbackReason.orEmpty()
                     DiagLog.log(
                         "lsfg-cap",
-                        "ImageReader created surfaceHash=$surfaceHash " +
-                            "usage=0x${captureUsage.toString(16)} " +
-                            "format=${PixelFormat.RGBA_8888} maxImages=5 size=${captureW}x${captureH}",
+                        "gpu-only usage create failed, fallback to legacy usage=0x${legacyUsage.toString(16)} " +
+                            "reason=$usageFallbackReason",
                     )
+                    createReader(legacyUsage)
+                }
+                created.also { r ->
+                    val surfaceHash = System.identityHashCode(r.surface)
+                    captureSurfaceHash = surfaceHash
+                    DiagLog.logLazy("lsfg-cap") {
+                        "ImageReader created surfaceHash=$surfaceHash " +
+                            "usage=0x${actualUsage.toString(16)} gpuOnly=${actualUsage == gpuOnlyUsage} " +
+                            "fallback=${usageFallbackReason ?: "none"} " +
+                            "format=${PixelFormat.RGBA_8888} maxImages=5 size=${captureW}x${captureH}"
+                    }
                     r.setOnImageAvailableListener(
                         { source ->
                             val cb = cbCount.incrementAndGet()
+                            if (cb == 1) {
+                                DiagLog.logLazy("lsfg-cap") {
+                                    "firstImageAvailable cb=1 firstFrameMs=${SystemClock.elapsedRealtime() - setupStartNs} " +
+                                        "usage=0x${actualUsage.toString(16)} gpuOnly=${actualUsage == gpuOnlyUsage} " +
+                                        "fallback=${usageFallbackReason ?: "none"}"
+                                }
+                            }
+                            // 运行期不兼容（取帧异常 / 空 HardwareBuffer / push 异常）时回退 legacy usage 并重启捕获
+                            val triggerRuntimeFallback = { reason: String ->
+                                if (actualUsage == gpuOnlyUsage && !forceLegacyCaptureUsage) {
+                                    forceLegacyCaptureUsage = true
+                                    captureUsageFallbackReason = "runtime:$reason"
+                                    DiagLog.log(
+                                        "lsfg-cap",
+                                        "gpu-only usage runtime incompatible usage=0x${gpuOnlyUsage.toString(16)} " +
+                                            "fallback to legacy usage reason=$reason",
+                                    )
+                                    mainHandler.postDelayed({
+                                        if (token != lsfgToken) return@postDelayed
+                                        lsfgAttemptKey = ""
+                                        stopLsfgInternal(detachMpv = false)
+                                        attachDirect()
+                                        cleanupCapture()
+                                        applySmoothing(false, force = true)
+                                        val nextMultiplier = effectiveMultiplier()
+                                        if (nextMultiplier >= 2) {
+                                            val (cw, ch) = captureSize()
+                                            lsfgAttemptKey = framegenKey(nextMultiplier, cw, ch)
+                                            startLsfg(nextMultiplier, cw, ch)
+                                        } else {
+                                            applyFrameGenOutput(force = true)
+                                        }
+                                    }, 80L)
+                                }
+                            }
                             var acquireFailed = false
                             val image = try {
                                 source.acquireLatestImage()
                             } catch (t: Throwable) {
                                 acquireFailed = true
+                                triggerRuntimeFallback("acquire:${t.javaClass.simpleName}")
                                 val firstErr = recordCapError("acquireLatestImage", t)
                                 if (firstErr || cb == 1 || cb % 60 == 0) {
                                     logCapSummary(cb, -1, -1, -1, -1L)
@@ -1072,6 +1156,7 @@ object MpvController {
                                     val buffer = image.hardwareBuffer
                                     if (buffer == null) {
                                         nullBufCount.incrementAndGet()
+                                        triggerRuntimeFallback("null-hardware-buffer")
                                     } else {
                                         fmt = buffer.format
                                         imgW = buffer.width
@@ -1085,10 +1170,12 @@ object MpvController {
                                             pushOkCount.incrementAndGet()
                                         } else {
                                             pushErrCount.incrementAndGet()
+                                            triggerRuntimeFallback("push-frame-failed")
                                         }
                                     }
                                 } catch (t: Throwable) {
                                     firstErr = recordCapError("callback", t)
+                                    triggerRuntimeFallback("callback:${t.javaClass.simpleName}")
                                 } finally {
                                     try {
                                         image.close()
@@ -1316,17 +1403,16 @@ object MpvController {
             "video-params/aspect", "width", "height", "dwidth", "dheight",
             "osd-dimensions/w", "osd-dimensions/h", "osd-dimensions/aspect",
         )
-        val summary = props.joinToString(" ") { name -> "$name=${safeMpvProperty(name)}" }
-        DiagLog.log(
-            "mpv-geom",
-            "$stage display=${displayWidth}x$displayHeight capture=${lsfgWidth}x$lsfgHeight $summary",
-        )
+        DiagLog.logLazy("mpv-geom") {
+            val summary = props.joinToString(" ") { name -> "$name=${safeMpvProperty(name)}" }
+            "$stage display=${displayWidth}x$displayHeight capture=${lsfgWidth}x$lsfgHeight $summary"
+        }
     }
 
     private fun recordCapError(stage: String, t: Throwable): Boolean {
         val n = capErrLogCount.incrementAndGet()
         if (n <= 5) {
-            DiagLog.log("lsfg-cap", "err#$n stage=$stage ${t.javaClass.name}: ${t.message}")
+            DiagLog.logLazy("lsfg-cap") { "err#$n stage=$stage ${t.javaClass.name}: ${t.message}" }
         }
         return n == 1
     }
@@ -1345,15 +1431,14 @@ object MpvController {
     }
 
     private fun logCapSummary(cb: Int, fmt: Int, w: Int, h: Int, ts: Long) {
-        val st = _state.value
-        DiagLog.log(
-            "lsfg-cap",
+        DiagLog.logLazy("lsfg-cap") {
+            val st = _state.value
             "cb=$cb nullImg=${nullImgCount.get()} nullBuf=${nullBufCount.get()} " +
                 "pushOk=${pushOkCount.get()} pushErr=${pushErrCount.get()} " +
                 "fmt=$fmt size=${w}x${h} ts=$ts " +
                 "mpvEstFrames=${safeMpvProperty("estimated-frame-count")} " +
-                "mpvDropped=${st.droppedFrames} mpvVoDropped=${st.voDropFrames}",
-        )
+                "mpvDropped=${st.droppedFrames} mpvVoDropped=${st.voDropFrames}"
+        }
     }
 
     private fun cleanupCapture() {
@@ -1457,6 +1542,7 @@ object MpvController {
                 if (startPosition > 0.0) startPosition.toString() else "0",
             )
         }
+        resetPositionTracking(0.0)
         _state.update {
             it.copy(
                 ready = false,
@@ -1540,6 +1626,8 @@ object MpvController {
         videoLoaded = false
         pendingLsfgCommit = null
         pendingStartPosition = 0.0
+        controlsVisibleForPerf = false
+        resetPositionTracking(0.0)
         _state.update { PlayerState() }
     }
 
@@ -1584,6 +1672,8 @@ object MpvController {
         mpvSurface = null
         appliedVo = ""
         observed.clear()
+        controlsVisibleForPerf = false
+        resetPositionTracking(0.0)
         _state.value = PlayerState()
     }
 
@@ -1949,7 +2039,7 @@ object MpvController {
     }
 
     fun setAbLoopA() {
-        val pos = _state.value.position
+        val pos = lastPositionSec
         _state.update { it.copy(abLoopA = pos) }
         if (!initialized) return
         runCatching { mpvCore.setPropertyString("ab-loop-a", pos.toString()) }
@@ -1957,7 +2047,7 @@ object MpvController {
     }
 
     fun setAbLoopB() {
-        val pos = _state.value.position
+        val pos = lastPositionSec
         _state.update { it.copy(abLoopB = pos) }
         if (!initialized) return
         runCatching { mpvCore.setPropertyString("ab-loop-b", pos.toString()) }
@@ -2160,7 +2250,28 @@ object MpvController {
 
     private fun onProp(name: String, value: Any) {
         when (name) {
-            "time-pos" -> (value as? Double)?.let { v -> _state.update { it.copy(position = v) } }
+            "time-pos" -> (value as? Double)?.let { v ->
+                // [2027-01-01 P0-2] 精确记录最新进度；按控制条可见性节流独立进度流与全局 state
+                lastPositionSec = v
+                val now = SystemClock.elapsedRealtime()
+                val visible = controlsVisibleForPerf
+                val flowInterval = if (visible) 200L else 1000L
+                if (lastPositionFlowEmitAt == 0L ||
+                    now - lastPositionFlowEmitAt >= flowInterval ||
+                    now < lastPositionFlowEmitAt
+                ) {
+                    lastPositionFlowEmitAt = now
+                    if (_positionFlow.value != v) _positionFlow.value = v
+                }
+                val stateInterval = if (visible) 200L else 1000L
+                if (lastStatePositionEmitAt == 0L ||
+                    now - lastStatePositionEmitAt >= stateInterval ||
+                    now < lastStatePositionEmitAt
+                ) {
+                    lastStatePositionEmitAt = now
+                    _state.update { if (it.position == v) it else it.copy(position = v) }
+                }
+            }
             "duration" -> (value as? Double)?.let { v -> _state.update { it.copy(duration = v) } }
             "pause" -> (value as? Boolean)?.let { v ->
                 _state.update { it.copy(paused = v) }

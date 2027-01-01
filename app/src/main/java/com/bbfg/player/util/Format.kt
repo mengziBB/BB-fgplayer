@@ -2,6 +2,7 @@ package com.bbfg.player.util
 
 import com.bbfg.player.data.MediaEntry
 import com.bbfg.player.data.SubtitleTrack
+import com.bbfg.player.nativecore.RustCoreBridge
 import java.text.Collator
 import java.util.Locale
 
@@ -18,6 +19,8 @@ fun formatSize(bytes: Long): String {
 }
 
 fun formatTime(seconds: Double): String {
+    // [2027-01-01] 优先使用 Rust 核心库；加载失败或异常自动回退 Kotlin 实现
+    RustCoreBridge.formatTime(seconds)?.let { return it }
     if (seconds.isNaN() || seconds < 0) return "00:00"
     val total = seconds.toLong()
     val h = total / 3600
@@ -34,6 +37,8 @@ object NaturalNameComparator : Comparator<String> {
     private val collator: Collator = Collator.getInstance(Locale.CHINA)
 
     override fun compare(a: String, b: String): Int {
+        // [2027-01-01] 纯 ASCII/数字自然排序走 Rust；中文等非 ASCII 由 native 返回哨兵后回退 Collator
+        RustCoreBridge.naturalCompare(a, b)?.let { return it }
         var i = 0
         var j = 0
         while (i < a.length && j < b.length) {
@@ -65,6 +70,33 @@ object NaturalNameComparator : Comparator<String> {
             }
         }
         return (a.length - i) - (b.length - j)
+    }
+}
+
+/** [2027-01-01] 纯字符串路径归一化：优先 Rust，回退 Kotlin 等价实现。 */
+fun normalizePath(raw: String): String {
+    RustCoreBridge.normalizePath(raw)?.let { return it }
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val absolute = trimmed.startsWith('/') || trimmed.startsWith('\\')
+    val parts = trimmed.replace('\\', '/').split('/').filter { it.isNotEmpty() }
+    return if (absolute) {
+        if (parts.isEmpty()) "/" else "/" + parts.joinToString("/")
+    } else {
+        parts.joinToString("/")
+    }
+}
+
+/** [2027-01-01] 纯字符串父目录归一化：优先 Rust，回退 Kotlin 等价实现。 */
+fun parentPath(raw: String): String {
+    RustCoreBridge.parentPath(raw)?.let { return it }
+    val normalized = normalizePath(raw)
+    val trimmed = normalized.trimEnd('/')
+    val idx = trimmed.lastIndexOf('/')
+    return when {
+        idx < 0 -> ""
+        idx == 0 -> ""
+        else -> trimmed.substring(0, idx)
     }
 }
 

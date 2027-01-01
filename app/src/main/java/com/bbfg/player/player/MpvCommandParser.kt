@@ -1,5 +1,7 @@
 package com.bbfg.player.player
 
+import com.bbfg.player.nativecore.RustCoreBridge
+
 /**
  * Splits an mpv command line into argv, honouring double quotes, single quotes
  * and backslash escapes (mirrors mpv's own command string parsing closely enough
@@ -7,6 +9,12 @@ package com.bbfg.player.player
  */
 object MpvCommandParser {
     fun parse(line: String): List<String> {
+        // [2027-01-01] 优先使用 Rust 核心库；加载失败或异常自动回退 Kotlin 实现
+        RustCoreBridge.parseMpvCommand(line)?.let { return it }
+        return parseKotlin(line)
+    }
+
+    private fun parseKotlin(line: String): List<String> {
         val out = ArrayList<String>()
         val cur = StringBuilder()
         var inSingle = false

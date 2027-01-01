@@ -61,8 +61,13 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // [2027-01-01 P1-2] 开启 R8 混淆 + 资源裁剪，JNI/反射入口由 proguard-rules.pro 明确 keep
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (signingConfigs.getByName("release").storeFile?.exists() == true) {
                 signingConfig = signingConfigs.getByName("release")
             }

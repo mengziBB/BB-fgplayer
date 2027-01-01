@@ -167,6 +167,7 @@ import com.bbfg.player.webdav.WebDavRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -201,6 +202,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     var loaded by remember { mutableStateOf(false) }
     // [2026-12-29 S2] 进入播放默认隐藏 UI；开始/恢复播放时先隐藏 UI 再播放
     var controlsVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(controlsVisible) {
+        MpvController.setControlsVisibleForPerf(controlsVisible)
+    }
     var pendingResumeJob by remember { mutableStateOf<Job?>(null) }
     // [PATCH-02] UI 交互触发计数，每次操作递增以重置自动隐藏倒计时（播放 5 秒 / 暂停 10 秒）
     var controlsInteraction by remember { mutableStateOf(0) }
@@ -748,7 +752,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             while (true) {
                 delay(5_000)
                 val s = MpvController.state.value
-                lastPosition = s.position
+                lastPosition = MpvController.currentPositionSec()
                 lastDuration = s.duration
                 lastEof = s.eof
                 val now = SystemClock.elapsedRealtime()
@@ -815,7 +819,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         val duration = state.duration
         if (!duration.isFinite() || duration <= 0.0) return@LaunchedEffect
         if (duration <= skipIntroSec + 10.0) return@LaunchedEffect
-        val currentPos = state.position
+        val currentPos = MpvController.currentPositionSec()
         if (currentPos >= skipIntroSec) {
             introSkipHandled = true
             return@LaunchedEffect
@@ -842,7 +846,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         val duration = state.duration
         if (!duration.isFinite() || duration <= skipOutroSec + 10.0) return@LaunchedEffect
         val threshold = duration - skipOutroSec
-        if (state.position < threshold - 0.15) return@LaunchedEffect
+        if (MpvController.currentPositionSec() < threshold - 0.15) return@LaunchedEffect
         outroSkipHandled = true
         // 定时关闭「播完本集」优先：不切下一集，让本集自然结束并由 EOF 逻辑暂停
         if (sleepTimerMode == "eof") return@LaunchedEffect
@@ -982,7 +986,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 val s = MpvController.state.value
                 settings.updateHistoryPosition(
                     activeRequest.url,
-                    historyPosition(s.position, s.duration, s.eof),
+                    historyPosition(MpvController.currentPositionSec(), s.duration, s.eof),
                     s.duration,
                 )
             }
@@ -1195,8 +1199,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { offset ->
                                         val s = MpvController.state.value
-                                        seekStart = s.position
-                                        seekTarget = s.position
+                                        seekStart = MpvController.currentPositionSec()
+                                        seekTarget = seekStart
                                         startX = offset.x
                                         range = if (s.duration > 0) {
                                             s.duration.coerceAtMost(180.0).coerceAtLeast(30.0)
@@ -1552,7 +1556,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                 MpvController.setHardwareDecode(false)
                                 errorDismissed = true
                                 val req = activeRequest
-                                val at = state.position.coerceAtLeast(0.0)
+                                val at = MpvController.currentPositionSec().coerceAtLeast(0.0)
                                 // [2026-12-29 S2] 软件解码重试前先隐藏 UI 与面板
                                 pendingResumeJob?.cancel()
                                 sheet = PlayerSheet.None
@@ -1669,11 +1673,11 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     onSleepTimer = { mode -> setSleepTimer(mode) },
                     onSetAbA = {
                         MpvController.setAbLoopA()
-                        showHint("已设置 A 点：${formatTime(state.position)}")
+                        showHint("已设置 A 点：${formatTime(MpvController.currentPositionSec())}")
                     },
                     onSetAbB = {
                         MpvController.setAbLoopB()
-                        showHint("已设置 B 点：${formatTime(state.position)}")
+                        showHint("已设置 B 点：${formatTime(MpvController.currentPositionSec())}")
                     },
                     onClearAb = {
                         MpvController.clearAbLoop()
@@ -1706,7 +1710,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 PlayerSheet.SkipMarkers -> SkipMarkerSheet(
                     context = context,
                     videoUrl = activeRequest.url,
-                    position = state.position,
+                    position = MpvController.currentPositionSec(),
                     duration = state.duration,
                     introEnabled = skipIntroEnabled,
                     introSec = skipIntroSec,
@@ -2478,7 +2482,7 @@ private fun PlayerControls(
 
                 Spacer(Modifier.height(6.dp))
                 // [2026-12-28 P1] 进度条缩短并居中，避免横跨整屏
-                SeekBarRow(state = state, onSeek = { onSeek(it) })
+                SeekBarRow(duration = state.duration, positionFlow = MpvController.positionFlow, onSeek = { onSeek(it) })
                 // [2026-12-29] 主控三键已移至屏幕正中间；底部仅保留快捷操作栏 + 进度条，
                 // 整体自然下沉贴近屏幕底部（不再被主控行顶住）。
             }
@@ -2727,18 +2731,20 @@ private fun PrimaryPlaybackRow(
  */
 @Composable
 private fun SeekBarRow(
-    state: PlayerState,
+    duration: Double,
+    positionFlow: StateFlow<Double>,
     onSeek: (Double) -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf(0f) }
-    val duration = state.duration
+    // [2027-01-01 P0-2] 仅进度条/当前时间订阅轻量 positionFlow，按可见性 5Hz/1Hz 更新
+    val position by positionFlow.collectAsStateWithLifecycle()
     val fraction = when {
         dragging -> dragFraction
-        duration > 0 -> (state.position / duration).toFloat().coerceIn(0f, 1f)
+        duration > 0 -> (position / duration).toFloat().coerceIn(0f, 1f)
         else -> 0f
     }
-    val current = if (dragging) dragFraction.toDouble() * duration else state.position
+    val current = if (dragging) dragFraction.toDouble() * duration else position
     val palette = rememberLiquidGlassPalette(player = true)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(

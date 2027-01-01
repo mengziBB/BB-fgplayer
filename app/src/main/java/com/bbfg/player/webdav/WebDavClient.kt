@@ -3,6 +3,7 @@ package com.bbfg.player.webdav
 import android.util.Xml
 import com.bbfg.player.data.MediaEntry
 import com.bbfg.player.data.WebDavConnection
+import com.bbfg.player.nativecore.RustCoreBridge
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -76,9 +77,33 @@ class WebDavClient(
     }
 
     private fun parse(stream: java.io.InputStream, reqUrl: String): List<MediaEntry> {
+        val bytes = stream.readBytes()
+        // [2027-01-01 路线 A] 纯 XML 解析优先走 Rust 核心库；失败/未加载时回退原 Kotlin PullParser
+        val rustEntries = RustCoreBridge.parseWebDavXml(bytes.toString(Charsets.UTF_8))
+        if (rustEntries != null) {
+            val out = ArrayList<MediaEntry>(rustEntries.size)
+            for (entry in rustEntries) {
+                val h = entry.href.trim()
+                if (h.isEmpty()) continue
+                val base = reqUrl.toHttpUrlOrNull()
+                val resolved = base?.resolve(h)?.toString() ?: h
+                val segmentName = resolved.toHttpUrlOrNull()?.pathSegments?.lastOrNull()
+                val title = entry.displayName?.takeIf { it.isNotBlank() } ?: segmentName ?: h
+                out.add(
+                    MediaEntry(
+                        name = title,
+                        url = resolved,
+                        isDirectory = entry.isDirectory,
+                        size = entry.size,
+                        lastModified = entry.lastModified,
+                    ),
+                )
+            }
+            return out
+        }
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(stream, null)
+        parser.setInput(java.io.ByteArrayInputStream(bytes), null)
 
         val out = ArrayList<MediaEntry>()
         var href: String? = null

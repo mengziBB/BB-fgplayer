@@ -53,6 +53,18 @@ object DiagLog {
         installUncaughtHandler()
     }
 
+    val isLoggingEnabled: Boolean
+        get() = currentFile != null
+
+    /**
+     * [2027-01-01 P1-1] 惰性诊断日志：仅在日志系统已初始化（会真正写入）时才执行 msg() 拼接字符串，
+     * 用于抓帧回调、属性回调、mpv 日志回调等高频热路径。
+     */
+    inline fun logLazy(tag: String, msg: () -> String) {
+        if (!isLoggingEnabled) return
+        log(tag, msg())
+    }
+
     fun log(tag: String, message: String) {
         val file = currentFile ?: return
         val line = "${timestamp()} [$tag] ${redact(message)}\n"
