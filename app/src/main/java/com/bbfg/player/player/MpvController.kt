@@ -59,12 +59,14 @@ object MpvController {
     // [2027-01-01 P0-2] 独立轻量进度流：仅进度条/当前时间订阅，避免 time-pos 高频触发整页重组
     private val _positionFlow = MutableStateFlow(0.0)
     val positionFlow: StateFlow<Double> = _positionFlow.asStateFlow()
+    // [2027-01-01 优化 04] 独立内部高精度进度流：仅片尾跳过等关键逻辑订阅，不进入 PlayerState/不触发整页重组
+    private val _precisePositionFlow = MutableStateFlow(0.0)
+    internal val precisePositionFlow: StateFlow<Double> = _precisePositionFlow.asStateFlow()
     @Volatile private var lastPositionSec = 0.0
     @Volatile private var controlsVisibleForPerf = false
     private var lastPositionFlowEmitAt = 0L
-    private var lastStatePositionEmitAt = 0L
 
-    /** 控制条可见性提示：可见时 positionFlow / state.position 按 ~200ms 推送，隐藏时降至 ≥1000ms。 */
+    /** 控制条可见性提示：可见时 positionFlow 按 ~200ms 推送，隐藏时降至 ≥1000ms。 */
     fun setControlsVisibleForPerf(visible: Boolean) {
         controlsVisibleForPerf = visible
     }
@@ -75,11 +77,11 @@ object MpvController {
     private fun resetPositionTracking(value: Double = 0.0) {
         lastPositionSec = value
         _positionFlow.value = value
+        _precisePositionFlow.value = value
         lastPositionFlowEmitAt = 0L
-        lastStatePositionEmitAt = 0L
     }
 
-    private var initialized = false
+    @Volatile private var initialized = false
     private var created = false
     private var appContext: Context? = null
     private var mpv: MPVLib? = null
@@ -100,9 +102,9 @@ object MpvController {
     private var lastSurfaceFrameRate = -1.0
     private var effectiveVo = "gpu"
     private var appliedVo = ""
-    private var fgEnabled = false
+    @Volatile private var fgEnabled = false
     // [2026-12-29 S4] 无伪影档位：FXFG 关闭时启用 mpv 原生 display-resample 插值
-    private var mpvNativeInterpolation = false
+    @Volatile private var mpvNativeInterpolation = false
     private var fgMultiplier = 2
     // [2026-12-29] 默认组合：固定 2× + 标准 + 全分辨率 + 宽域运动
     private var fgFillDisplay = false
@@ -110,18 +112,18 @@ object MpvController {
     private var fgPerformance = false
     private var fgWideMotion = true
     private var fgGpuTiming = false
-    private var fgConfig = FrameGenConfig()
-    private var deviceRefreshRate = 0.0
+    @Volatile private var fgConfig = FrameGenConfig()
+    @Volatile private var deviceRefreshRate = 0.0
     private var lastSmoothingKey = ""
     private var smoothingSuspended = false
-    private var thermalStatus = 0
-    private var powerSaveMode = false
+    @Volatile private var thermalStatus = 0
+    @Volatile private var powerSaveMode = false
     private var thermalMonitorStarted = false
     private var thermalReceiver: BroadcastReceiver? = null
     private var thermalListener: Any? = null
 
-    private var captureReader: ImageReader? = null
-    private var captureThread: HandlerThread? = null
+    @Volatile private var captureReader: ImageReader? = null
+    @Volatile private var captureThread: HandlerThread? = null
     // Lightweight, rate-limited capture diagnostics. Summaries are logged on
     // the first callback and every 60th callback; exceptions only on the first
     // five occurrences per counter. No per-frame logging or capture behavior
@@ -140,8 +142,8 @@ object MpvController {
     @Volatile private var lsfgActive = false
     @Volatile private var lsfgStarting = false
     @Volatile private var lsfgToken = 0
-    private var lsfgWidth = 0
-    private var lsfgHeight = 0
+    @Volatile private var lsfgWidth = 0
+    @Volatile private var lsfgHeight = 0
     private var lsfgMultiplier = 0
     private var lsfgAttemptKey = ""
     @Volatile private var videoLoaded = false
@@ -152,9 +154,9 @@ object MpvController {
     @Volatile private var statsRunning = false
     private var statsLogTicks = 0
     private var lsfgRestartRunnable: Runnable? = null
-    private var pendingVideoW = 0
-    private var pendingVideoH = 0
-    private var pendingVideoRotation = 0
+    @Volatile private var pendingVideoW = 0
+    @Volatile private var pendingVideoH = 0
+    @Volatile private var pendingVideoRotation = 0
     // [2026-12-29 起播闪烁第二次修复] 起播几何门控状态
     private var awaitingFirstGeometry = false
     private var awaitingSurfaceLayout = false
@@ -163,6 +165,8 @@ object MpvController {
     private var awaitingLsfgReady = false
     private var loadGeneration = 0
     private var firstFrameGateTimeoutRunnable: Runnable? = null
+    private var fileLoadedCommitRunnable: Runnable? = null
+    private val refreshTracksRunnable = Runnable { refreshTracks() }
     // 只有新文件触发 FILE_LOADED / VIDEO_RECONFIG 后的几何才允许解除门控，避免旧 pending 误放行
     private var geometrySyncSeenForLoad = false
     private val lsfgNativeLock = Any()
@@ -245,7 +249,9 @@ object MpvController {
         override fun eventProperty(property: String, value: Boolean) = onProp(property, value)
         override fun eventProperty(property: String, value: String) = onProp(property, value)
         override fun event(eventId: Int) = onEvent(eventId)
-        override fun eventEndFile(reason: Int, error: Int) = onEndFile(reason, error)
+        override fun eventEndFile(reason: Int, error: Int) {
+            mainHandler.post { onEndFile(reason, error) }
+        }
     }
 
     fun ensureInit(context: Context): Boolean {
@@ -603,6 +609,8 @@ object MpvController {
     fun detachSurface() {
         lsfgToken++
         pendingLsfgCommit = null
+        cancelFileLoadedCommit()
+        mainHandler.removeCallbacks(refreshTracksRunnable)
         stopLsfgInternal()
         surfaceAttached = false
         mpvSurface = null
@@ -1383,10 +1391,6 @@ object MpvController {
                 lsfgGeneratedFps = 0.0,
                 lsfgOutputFps = 0.0,
                 lsfgError = null,
-                subtitles = emptyList(),
-                audios = emptyList(),
-                activeSubId = "",
-                activeAudioId = "",
             )
         }
         DiagLog.log("lsfg", message)
@@ -1519,6 +1523,8 @@ object MpvController {
         // [2026-12-29 起播闪烁第三次修复] 开启 FXFG 时还需等 FXFG 接管输出/直通/回退，避免先露 mpv 直出帧再闪黑
         loadGeneration++
         cancelFirstFrameGateTimeout()
+        cancelFileLoadedCommit()
+        mainHandler.removeCallbacks(refreshTracksRunnable)
         mainHandler.removeCallbacks(videoParamsCommitRunnable)
         awaitingFirstGeometry = true
         awaitingSurfaceLayout = true
@@ -1552,7 +1558,6 @@ object MpvController {
                 firstFrameReady = false,
                 title = title,
                 error = null,
-                position = 0.0,
                 duration = 0.0,
                 eof = false,
                 containerFps = 0.0,
@@ -1609,7 +1614,9 @@ object MpvController {
         mainHandler.removeCallbacks(restoreSmoothing)
         mainHandler.removeCallbacks(containerFpsCheck)
         mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        mainHandler.removeCallbacks(refreshTracksRunnable)
         cancelFirstFrameGateTimeout()
+        cancelFileLoadedCommit()
         loadGeneration++
         awaitingFirstGeometry = false
         awaitingSurfaceLayout = false
@@ -1646,7 +1653,9 @@ object MpvController {
         mainHandler.removeCallbacks(restoreSmoothing)
         mainHandler.removeCallbacks(containerFpsCheck)
         mainHandler.removeCallbacks(videoParamsCommitRunnable)
+        mainHandler.removeCallbacks(refreshTracksRunnable)
         cancelFirstFrameGateTimeout()
+        cancelFileLoadedCommit()
         loadGeneration++
         awaitingFirstGeometry = false
         awaitingSurfaceLayout = false
@@ -2136,7 +2145,25 @@ object MpvController {
             .distinct()
             .toList()
 
+    private fun cancelFileLoadedCommit() {
+        fileLoadedCommitRunnable?.let { mainHandler.removeCallbacks(it) }
+        fileLoadedCommitRunnable = null
+    }
+
+    private fun scheduleRefreshTracks(delayMs: Long = 100L) {
+        mainHandler.removeCallbacks(refreshTracksRunnable)
+        mainHandler.postDelayed(refreshTracksRunnable, delayMs)
+    }
+
+    /** mpv 回调线程只负责投递到主线程，避免在 mpv 事件线程里同步读属性/JNI 与主线程状态竞争。 */
     private fun onEvent(eventId: Int) {
+        mainHandler.post {
+            if (!initialized) return@post
+            handleEvent(eventId)
+        }
+    }
+
+    private fun handleEvent(eventId: Int) {
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                 DiagLog.log("event", "FILE_LOADED")
@@ -2157,7 +2184,12 @@ object MpvController {
                         }
                     }
                 }
-                mainHandler.postDelayed({
+                // [2027-01-01 优化 07] 延迟提交绑定 loadGeneration 并在切集/停止时取消，避免旧文件任务提前提交新视频
+                val generation = loadGeneration
+                cancelFileLoadedCommit()
+                val runnable = Runnable {
+                    fileLoadedCommitRunnable = null
+                    if (!initialized || generation != loadGeneration) return@Runnable
                     videoLoaded = true
                     val commit = pendingLsfgCommit
                     pendingLsfgCommit = null
@@ -2166,7 +2198,9 @@ object MpvController {
                     // Committing straight from FILE_LOADED made autorotate
                     // create the missing lavfi rotate filter.
                     commit?.invoke()
-                }, 900L)
+                }
+                fileLoadedCommitRunnable = runnable
+                mainHandler.postDelayed(runnable, 900L)
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                 onEndFile(reason = -1, error = 0)
@@ -2174,11 +2208,11 @@ object MpvController {
             MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> {
                 DiagLog.log("event", "VIDEO_RECONFIG")
                 syncVideoParamsFromMpv()
-                refreshTracks()
+                scheduleRefreshTracks(120L)
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                 DiagLog.log("event", "PLAYBACK_RESTART")
-                refreshTracks()
+                scheduleRefreshTracks(120L)
             }
         }
     }
@@ -2222,54 +2256,54 @@ object MpvController {
     }.getOrDefault(url.substringBefore('?'))
 
     fun refreshTracks() {
-        val count = propInt("track-list/count") ?: 0
-        val subs = ArrayList<SubtitleTrack>()
-        val auds = ArrayList<AudioTrack>()
-        for (i in 0 until count) {
-            val type = propStr("track-list/$i/type") ?: continue
-            val id = propStr("track-list/$i/id") ?: continue
-            val lang = propStr("track-list/$i/lang") ?: ""
-            val title = propStr("track-list/$i/title") ?: ""
-            when (type) {
-                "sub" -> {
-                    val ext = propStr("track-list/$i/external") == "yes"
-                    subs.add(
-                        SubtitleTrack(
-                            id = id,
-                            title = title.ifBlank { if (ext) "外挂字幕 $id" else "字幕 $id" },
-                            lang = lang,
-                            external = ext,
-                        ),
-                    )
+        val parsed = runCatching {
+            val count = propInt("track-list/count") ?: 0
+            val subs = ArrayList<SubtitleTrack>()
+            val auds = ArrayList<AudioTrack>()
+            for (i in 0 until count) {
+                val type = propStr("track-list/$i/type") ?: continue
+                val id = propStr("track-list/$i/id") ?: continue
+                val lang = propStr("track-list/$i/lang") ?: ""
+                val title = propStr("track-list/$i/title") ?: ""
+                when (type) {
+                    "sub" -> {
+                        val ext = propStr("track-list/$i/external") == "yes"
+                        subs.add(
+                            SubtitleTrack(
+                                id = id,
+                                title = title.ifBlank { if (ext) "外挂字幕 $id" else "字幕 $id" },
+                                lang = lang,
+                                external = ext,
+                            ),
+                        )
+                    }
+                    "audio" -> auds.add(AudioTrack(id, title.ifBlank { "音轨 $id" }, lang))
                 }
-                "audio" -> auds.add(AudioTrack(id, title.ifBlank { "音轨 $id" }, lang))
             }
+            subs to auds
+        }.getOrNull() ?: return
+        val (subs, auds) = parsed
+        _state.update {
+            if (it.subtitles == subs && it.audios == auds) it
+            else it.copy(subtitles = subs, audios = auds)
         }
-        _state.update { it.copy(subtitles = subs, audios = auds) }
     }
 
     private fun onProp(name: String, value: Any) {
         when (name) {
             "time-pos" -> (value as? Double)?.let { v ->
-                // [2027-01-01 P0-2] 精确记录最新进度；按控制条可见性节流独立进度流与全局 state
+                // [2027-01-01 优化 04] 精确记录最新进度与内部精确流；仅按可见性节流轻量 positionFlow。
+                // 不再写入 PlayerState.position，避免整个 PlayerScreen 随进度重组。
                 lastPositionSec = v
+                if (_precisePositionFlow.value != v) _precisePositionFlow.value = v
                 val now = SystemClock.elapsedRealtime()
-                val visible = controlsVisibleForPerf
-                val flowInterval = if (visible) 200L else 1000L
+                val flowInterval = if (controlsVisibleForPerf) 200L else 1000L
                 if (lastPositionFlowEmitAt == 0L ||
                     now - lastPositionFlowEmitAt >= flowInterval ||
                     now < lastPositionFlowEmitAt
                 ) {
                     lastPositionFlowEmitAt = now
                     if (_positionFlow.value != v) _positionFlow.value = v
-                }
-                val stateInterval = if (visible) 200L else 1000L
-                if (lastStatePositionEmitAt == 0L ||
-                    now - lastStatePositionEmitAt >= stateInterval ||
-                    now < lastStatePositionEmitAt
-                ) {
-                    lastStatePositionEmitAt = now
-                    _state.update { if (it.position == v) it else it.copy(position = v) }
                 }
             }
             "duration" -> (value as? Double)?.let { v -> _state.update { it.copy(duration = v) } }

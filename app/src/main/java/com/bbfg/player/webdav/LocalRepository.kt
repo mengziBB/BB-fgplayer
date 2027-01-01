@@ -13,6 +13,8 @@ import android.util.Size
 import com.bbfg.player.data.MediaEntry
 import com.bbfg.player.util.parentPath
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** Lists local media through the Storage Access Framework (DocumentsProvider) or MediaStore. */
@@ -26,7 +28,11 @@ object LocalRepository {
     // [T03] 整机视频「所有视频」扁平视图虚拟地址
     const val DEVICE_VIDEOS_ALL_URI = "mediastore://video/all"
 
-    private val thumbCache = object : LruCache<String, Bitmap>(80) {}
+    // [2027-01-01 优化 10] 缩略图缓存按字节计量（24MB），并限制并发解码数量避免快速滚动 OOM/卡顿
+    private val thumbCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = maxOf(1, value.byteCount / 1024)
+    }
+    private val thumbLoadSemaphore = Semaphore(permits = 4)
 
     private data class BucketAgg(
         val id: String,
@@ -319,25 +325,28 @@ object LocalRepository {
         withContext(Dispatchers.IO) {
             if (!videoUrl.startsWith("content://")) return@withContext null
             thumbCache.get(videoUrl)?.let { return@withContext it }
-            val uri = runCatching { Uri.parse(videoUrl) }.getOrNull() ?: return@withContext null
-            val bmp = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    context.contentResolver.loadThumbnail(uri, Size(480, 270), null)
-                } else {
-                    val id = ContentUris.parseId(uri)
-                    @Suppress("DEPRECATION")
-                    MediaStore.Video.Thumbnails.getThumbnail(
-                        context.contentResolver,
-                        id,
-                        MediaStore.Video.Thumbnails.MINI_KIND,
-                        null,
-                    )
+            thumbLoadSemaphore.withPermit {
+                thumbCache.get(videoUrl)?.let { return@withPermit it }
+                val uri = runCatching { Uri.parse(videoUrl) }.getOrNull() ?: return@withPermit null
+                val bmp = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        context.contentResolver.loadThumbnail(uri, Size(480, 270), null)
+                    } else {
+                        val id = ContentUris.parseId(uri)
+                        @Suppress("DEPRECATION")
+                        MediaStore.Video.Thumbnails.getThumbnail(
+                            context.contentResolver,
+                            id,
+                            MediaStore.Video.Thumbnails.MINI_KIND,
+                            null,
+                        )
+                    }
+                }.getOrNull()
+                if (bmp != null) {
+                    thumbCache.put(videoUrl, bmp)
                 }
-            }.getOrNull()
-            if (bmp != null) {
-                thumbCache.put(videoUrl, bmp)
+                bmp
             }
-            bmp
         }
 
     suspend fun scanDeviceVideos(context: Context): List<MediaEntry> =

@@ -34,11 +34,15 @@ fun formatTime(seconds: Double): String {
  * Folder-first, pinyin/alphabetic + natural numeric ordering.
  */
 object NaturalNameComparator : Comparator<String> {
-    private val collator: Collator = Collator.getInstance(Locale.CHINA)
+    // [2027-01-01 优化 13] Collator 非线程安全，排序可能来自不同协程/线程；使用 ThreadLocal 隔离
+    private val collator = object : ThreadLocal<Collator>() {
+        override fun initialValue(): Collator = Collator.getInstance(Locale.CHINA)
+    }
 
     override fun compare(a: String, b: String): Int {
         // [2027-01-01] 纯 ASCII/数字自然排序走 Rust；中文等非 ASCII 由 native 返回哨兵后回退 Collator
         RustCoreBridge.naturalCompare(a, b)?.let { return it }
+        val c = collator.get()!!
         var i = 0
         var j = 0
         while (i < a.length && j < b.length) {
@@ -53,7 +57,7 @@ object NaturalNameComparator : Comparator<String> {
                 val nb = b.substring(j, nj).trimStart('0')
                 val cmp = when {
                     na.length != nb.length -> na.length - nb.length
-                    else -> collator.compare(na, nb)
+                    else -> c.compare(na, nb)
                 }
                 if (cmp != 0) return cmp
                 i = ni
@@ -63,7 +67,7 @@ object NaturalNameComparator : Comparator<String> {
                 while (ni < a.length && !a[ni].isDigit()) ni++
                 var nj = j
                 while (nj < b.length && !b[nj].isDigit()) nj++
-                val cmp = collator.compare(a.substring(i, ni), b.substring(j, nj))
+                val cmp = c.compare(a.substring(i, ni), b.substring(j, nj))
                 if (cmp != 0) return cmp
                 i = ni
                 j = nj

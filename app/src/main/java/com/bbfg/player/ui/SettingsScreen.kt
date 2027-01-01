@@ -73,6 +73,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,9 @@ import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.update.AppUpdater
 import com.bbfg.player.util.DiagLog
 import com.bbfg.player.util.formatSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -113,6 +117,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val vm: SettingsViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val windowLayout = rememberWindowLayout()
+    val scope = rememberCoroutineScope()
 
     var page by remember { mutableStateOf(0) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -123,7 +128,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     var mpvConf by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { mpvConf = vm.readMpvConf() }
+    LaunchedEffect(Unit) {
+        mpvConf = withContext(Dispatchers.IO) { vm.readMpvConf() }
+    }
 
     var showConnDialog by remember { mutableStateOf(false) }
     var editConn by remember { mutableStateOf<WebDavConnection?>(null) }
@@ -132,104 +139,194 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: return@runCatching
-                val n = vm.importMacrosJson(text)
-                Toast.makeText(context, "已导入 $n 个宏", Toast.LENGTH_SHORT).show()
-            }.onFailure { Toast.makeText(context, "导入失败：${it.message}", Toast.LENGTH_LONG).show() }
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = readUriTextLimited(context, uri, MAX_IMPORT_CHARS)
+                            ?: error("无法读取所选文件")
+                        vm.importMacrosJson(text)
+                    }
+                }
+                result.onSuccess { n ->
+                    Toast.makeText(context, "已导入 $n 个宏", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "导入失败：${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(vm.exportMacrosJson().toByteArray())
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = vm.exportMacrosJson()
+                        if (!writeUriText(context, uri, json)) error("无法写入所选文件")
+                    }
                 }
-                Toast.makeText(context, "已导出", Toast.LENGTH_SHORT).show()
-            }.onFailure { Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_LONG).show() }
+                result.onSuccess {
+                    Toast.makeText(context, "已导出", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
     val configImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: return@runCatching
-                val msg = vm.importConfigJson(text)
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            }.onFailure { Toast.makeText(context, "导入失败：${it.message}", Toast.LENGTH_LONG).show() }
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = readUriTextLimited(context, uri, MAX_IMPORT_CHARS)
+                            ?: error("无法读取所选文件")
+                        vm.importConfigJson(text)
+                    }
+                }
+                result.onSuccess { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "导入失败：${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
     val configExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(vm.exportConfigJson().toByteArray())
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = vm.exportConfigJson()
+                        if (!writeUriText(context, uri, json)) error("无法写入所选文件")
+                    }
                 }
-                Toast.makeText(context, "配置已导出（不含 WebDAV 密码）", Toast.LENGTH_SHORT).show()
-            }.onFailure { Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_LONG).show() }
+                result.onSuccess {
+                    Toast.makeText(context, "配置已导出（不含 WebDAV 密码）", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            vm.addLocalRoot(uri)
-            Toast.makeText(context, "已添加本地文件夹", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { vm.addLocalRoot(uri) }.isSuccess
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) "已添加本地文件夹" else "添加本地文件夹失败",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
-    // [PATCH-05] 自动扫描整机视频媒体：按系统版本申请视频读取权限
-    val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_VIDEO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
+    // [PATCH-05][2027-01-01 优化 08] 自动扫描整机视频媒体：按系统版本申请视频读取权限，
+    // Android 14+ 同时申请 READ_MEDIA_VISUAL_USER_SELECTED 支持“选择部分视频”授权。
+    val mediaPermissions: Array<String> = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        )
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+            Manifest.permission.READ_MEDIA_VIDEO,
+        )
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val fullGranted = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                result[Manifest.permission.READ_MEDIA_VIDEO] == true
+            else -> result[Manifest.permission.READ_EXTERNAL_STORAGE] == true
+        }
+        val partialGranted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            result[Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED] == true
+        if (fullGranted || partialGranted) {
             vm.addDeviceVideosRoot()
-            Toast.makeText(context, "已添加「整机视频」媒体源", Toast.LENGTH_SHORT).show()
+            val msg = if (!fullGranted && partialGranted) {
+                "已添加「整机视频」（当前仅可访问已选择的视频）"
+            } else {
+                "已添加「整机视频」媒体源"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
         } else {
             Toast.makeText(context, "未授予读取视频权限，无法自动扫描", Toast.LENGTH_LONG).show()
         }
     }
     fun startDeviceVideoScan() {
-        val granted = ContextCompat.checkSelfPermission(context, mediaPermission) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) {
+        val fullGranted = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ==
+                    PackageManager.PERMISSION_GRANTED
+            else ->
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                    PackageManager.PERMISSION_GRANTED
+        }
+        if (fullGranted) {
             vm.addDeviceVideosRoot()
             Toast.makeText(context, "已添加「整机视频」媒体源", Toast.LENGTH_SHORT).show()
         } else {
-            mediaPermissionLauncher.launch(mediaPermission)
+            mediaPermissionLauncher.launch(mediaPermissions)
         }
     }
     var confIssues by remember { mutableStateOf<List<String>?>(null) }
     var confPendingReload by remember { mutableStateOf(false) }
     fun saveConf(reload: Boolean) {
-        val issues = MpvConfManager.validate(mpvConf)
+        val text = mpvConf
+        val issues = MpvConfManager.validate(text)
         if (issues.isNotEmpty()) {
             confIssues = issues
             confPendingReload = reload
             return
         }
-        vm.saveMpvConf(mpvConf)
-        if (reload) vm.reloadMpvCore()
-        Toast.makeText(
-            context,
-            if (reload) "已保存并重载内核（当前播放已停止）" else "mpv.conf 已保存",
-            Toast.LENGTH_SHORT,
-        ).show()
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { vm.saveMpvConf(text) }
+            }
+            if (saved.isFailure) {
+                Toast.makeText(
+                    context,
+                    "保存失败：${saved.exceptionOrNull()?.message}",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@launch
+            }
+            // mpv 内核重建依赖主线程 Handler，保存文件后再切回主线程执行
+            if (reload) vm.reloadMpvCore()
+            Toast.makeText(
+                context,
+                if (reload) "已保存并重载内核（当前播放已停止）" else "mpv.conf 已保存",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
-    var diagFiles by remember { mutableStateOf(DiagLog.files()) }
+    var diagFiles by remember { mutableStateOf(emptyList<java.io.File>()) }
     var diagView by remember { mutableStateOf<String?>(null) }
-    var diagAnalysis by remember { mutableStateOf(DiagLog.analyze()) }
+    var diagAnalysis by remember { mutableStateOf("正在分析日志…") }
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            DiagLog.files() to DiagLog.analyze()
+        }
+        diagFiles = loaded.first
+        diagAnalysis = loaded.second
+    }
     val diagExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(DiagLog.exportReport(context).toByteArray())
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val report = DiagLog.exportReport(context)
+                        if (!writeUriText(context, uri, report)) error("无法写入所选文件")
+                    }
                 }
-                Toast.makeText(context, "诊断日志已导出", Toast.LENGTH_SHORT).show()
-            }.onFailure { Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_LONG).show() }
+                result.onSuccess {
+                    Toast.makeText(context, "诊断日志已导出", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -317,13 +414,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(
+                            CapsuleButton(
+                                text = "取消跳过",
                                 onClick = {
                                     AppUpdater.clearSkippedVersion(context)
                                     skippedUpdateVersion = null
                                     Toast.makeText(context, "已恢复提示 v$ver", Toast.LENGTH_SHORT).show()
                                 },
-                            ) { Text("取消跳过") }
+                            )
                         }
                     }
                 }
@@ -358,14 +456,15 @@ fun SettingsScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     // [PATCH-05] 保留手动添加文件夹，并新增自动扫描整机视频媒体按钮
-                    OutlinedButton(onClick = { startDeviceVideoScan() }) {
-                        Icon(Icons.Filled.Memory, contentDescription = null)
-                        Text("自动扫描整机视频")
-                    }
-                    OutlinedButton(onClick = { folderPicker.launch(null) }) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("添加文件夹")
-                    }
+                    CapsuleButton(
+                        text = "自动扫描整机视频",
+                        onClick = { startDeviceVideoScan() },
+                        accent = true,
+                    )
+                    CapsuleButton(
+                        text = "添加文件夹",
+                        onClick = { folderPicker.launch(null) },
+                    )
                 }
             }
 
@@ -438,9 +537,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                             )
                         },
                     )
-                    TextButton(onClick = { vm.resetPlaybackDefaults() }) {
-                        Text("恢复播放默认")
-                    }
+                    CapsuleButton(
+                        text = "恢复播放默认",
+                        onClick = { vm.resetPlaybackDefaults() },
+                    )
                 }
             }
             item { SectionHeader("实时信息胶囊") }
@@ -525,9 +625,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                             onCheckedChange = { vm.setTheme(it, state.darkMode) },
                         )
                     }
-                    TextButton(onClick = { vm.resetAppearanceDefaults() }) {
-                        Text("恢复外观默认")
-                    }
+                    CapsuleButton(
+                        text = "恢复外观默认",
+                        onClick = { vm.resetAppearanceDefaults() },
+                    )
                 }
             }
             item { SectionHeader("插帧选项") }
@@ -612,14 +713,20 @@ fun SettingsScreen(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            configImportLauncher.launch(arrayOf("application/json", "text/plain"))
-                        }) { Text("导入配置") }
-                        OutlinedButton(onClick = {
-                            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
-                                .format(Date())
-                            configExportLauncher.launch("bbfg-config-$stamp.json")
-                        }) { Text("导出配置") }
+                        CapsuleButton(
+                            text = "导入配置",
+                            onClick = {
+                                configImportLauncher.launch(arrayOf("application/json", "text/plain"))
+                            },
+                        )
+                        CapsuleButton(
+                            text = "导出配置",
+                            onClick = {
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                                    .format(Date())
+                                configExportLauncher.launch("bbfg-config-$stamp.json")
+                            },
+                        )
                     }
                 }
             }
@@ -657,45 +764,65 @@ fun SettingsScreen(onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        OutlinedButton(
+                        CapsuleButton(
+                            text = "查看最新",
                             onClick = {
-                                diagFiles = DiagLog.files()
-                                diagAnalysis = DiagLog.analyze()
-                                DiagLog.latest()?.let { diagView = DiagLog.read(it) }
+                                scope.launch {
+                                    val loaded = withContext(Dispatchers.IO) {
+                                        Triple(
+                                            DiagLog.files(),
+                                            DiagLog.analyze(),
+                                            DiagLog.latest()?.let { DiagLog.read(it) },
+                                        )
+                                    }
+                                    diagFiles = loaded.first
+                                    diagAnalysis = loaded.second
+                                    diagView = loaded.third
+                                }
                             },
                             enabled = latest != null,
-                        ) { Text("查看最新") }
-                        OutlinedButton(
+                        )
+                        CapsuleButton(
+                            text = "导出全部",
                             onClick = {
                                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
                                 diagExport.launch("bbfg-log-$stamp.txt")
                             },
-                        ) { Text("导出全部") }
-                        OutlinedButton(
+                            accent = true,
+                        )
+                        CapsuleButton(
+                            text = "复制最新",
                             onClick = {
-                                val latestFile = DiagLog.latest()
-                                if (latestFile != null) {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                        as ClipboardManager
-                                    cm.setPrimaryClip(
-                                        ClipData.newPlainText(
-                                            "FXFG 日志",
-                                            DiagLog.read(latestFile).takeLast(200_000),
-                                        ),
-                                    )
-                                    Toast.makeText(context, "已复制最新日志", Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    val text = withContext(Dispatchers.IO) {
+                                        DiagLog.latest()?.let { DiagLog.read(it).takeLast(200_000) }
+                                    }
+                                    if (text != null) {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                            as ClipboardManager
+                                        cm.setPrimaryClip(
+                                            ClipData.newPlainText("FXFG 日志", text),
+                                        )
+                                        Toast.makeText(context, "已复制最新日志", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             },
                             enabled = latest != null,
-                        ) { Text("复制最新") }
-                        TextButton(
+                        )
+                        CapsuleButton(
+                            text = "清理",
                             onClick = {
-                                DiagLog.clearHistory()
-                                diagFiles = DiagLog.files()
-                                diagAnalysis = DiagLog.analyze()
-                                Toast.makeText(context, "已清理历史日志", Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    val loaded = withContext(Dispatchers.IO) {
+                                        DiagLog.clearHistory()
+                                        DiagLog.files() to DiagLog.analyze()
+                                    }
+                                    diagFiles = loaded.first
+                                    diagAnalysis = loaded.second
+                                    Toast.makeText(context, "已清理历史日志", Toast.LENGTH_SHORT).show()
+                                }
                             },
-                        ) { Text("清理") }
+                        )
                     }
                     Spacer(Modifier.height(4.dp))
                     if (DiagLog.previousRunCrashed()) {
@@ -754,10 +881,11 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             item {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    OutlinedButton(onClick = { editConn = null; showConnDialog = true }) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("添加连接")
-                    }
+                    CapsuleButton(
+                        text = "添加连接",
+                        onClick = { editConn = null; showConnDialog = true },
+                        accent = true,
+                    )
                 }
             }
 
@@ -865,10 +993,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(onClick = { editMacro = null; showMacroDialog = true }) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("添加")
-                    }
+                    CapsuleButton(
+                        text = "添加",
+                        onClick = { editMacro = null; showMacroDialog = true },
+                        accent = true,
+                    )
                     AssistChip(
                         onClick = {
                             importLauncher.launch(
@@ -921,16 +1050,19 @@ fun SettingsScreen(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { saveConf(false) }) { Text("保存") }
-                        TextButton(onClick = {
-                            mpvConf = vm.resetMpvConf()
-                            Toast.makeText(context, "已恢复默认配置", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Icon(Icons.Filled.Restore, contentDescription = null)
-                            Text("恢复默认")
-                        }
+                        CapsuleButton(text = "保存", onClick = { saveConf(false) }, accent = true)
+                        CapsuleButton(
+                            text = "恢复默认",
+                            onClick = {
+                                scope.launch {
+                                    mpvConf = withContext(Dispatchers.IO) { vm.resetMpvConf() }
+                                    Toast.makeText(context, "已恢复默认配置", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
                     }
-                    TextButton(onClick = { saveConf(true) }) { Text("保存并重载内核") }
+                    Spacer(Modifier.height(4.dp))
+                    CapsuleButton(text = "保存并重载内核", onClick = { saveConf(true) })
                     Text(
                         "保存后下次播放自动生效；重载内核会立即重建 mpv，并停止当前播放。",
                         style = MaterialTheme.typography.labelSmall,
@@ -998,7 +1130,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            TextButton(
+                            CapsuleButton(
+                                text = "还原",
                                 onClick = {
                                     vm.restoreExcludedVideoFolder(folder.id)
                                     Toast.makeText(
@@ -1007,10 +1140,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 },
-                            ) {
-                                Icon(Icons.Filled.Restore, contentDescription = null)
-                                Text("还原")
-                            }
+                            )
                         }
                     }
                 }
@@ -1036,8 +1166,15 @@ fun SettingsScreen(onBack: () -> Unit) {
             },
             onDismiss = { showConnDialog = false; vm.clearTestMessage() },
             onSave = { name, url, user, pass, anon ->
-                vm.saveConnection(editConn, name, url, user, pass, anon)
-                showConnDialog = false
+                if (vm.saveConnection(editConn, name, url, user, pass, anon)) {
+                    showConnDialog = false
+                } else {
+                    Toast.makeText(
+                        context,
+                        "保存连接失败：凭据加密失败，请重试",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             },
         )
     }
@@ -1069,20 +1206,37 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val reload = confPendingReload
-                    confIssues = null
-                    vm.saveMpvConf(mpvConf)
-                    if (reload) vm.reloadMpvCore()
-                    Toast.makeText(
-                        context,
-                        if (reload) "已保存并重载内核" else "mpv.conf 已保存",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }) { Text("仍然保存") }
+                CapsuleButton(
+                    text = "仍然保存",
+                    accent = true,
+                    onClick = {
+                        val reload = confPendingReload
+                        val text = mpvConf
+                        confIssues = null
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                runCatching { vm.saveMpvConf(text) }
+                            }
+                            if (saved.isFailure) {
+                                Toast.makeText(
+                                    context,
+                                    "保存失败：${saved.exceptionOrNull()?.message}",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                return@launch
+                            }
+                            if (reload) vm.reloadMpvCore()
+                            Toast.makeText(
+                                context,
+                                if (reload) "已保存并重载内核" else "mpv.conf 已保存",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { confIssues = null }) { Text("返回修改") }
+                CapsuleButton(text = "返回修改", onClick = { confIssues = null })
             },
         )
     }
@@ -1105,7 +1259,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { diagView = null }) { Text("关闭") }
+                CapsuleButton(text = "关闭", onClick = { diagView = null })
             },
         )
     }
@@ -1152,7 +1306,8 @@ private fun SettingGlassChip(
     val shape = RoundedCornerShape(50)
     Box(
         modifier = Modifier
-            .heightIn(min = 36.dp)
+            // [2027-01-01 优化 14] 提升至 44dp 最小触控热区
+            .heightIn(min = 44.dp)
             .liquidGlassPressScale(interaction)
             .then(
                 if (selected) {
@@ -1190,16 +1345,14 @@ private fun SettingGlassChip(
 /** [2026-12-29 手机适配] 设置页更新检查按钮，窄屏纵向 / 宽屏横向共用。 */
 @Composable
 private fun UpdateCheckButton(checking: Boolean, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = !checking) {
-        if (checking) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-            )
-            Spacer(Modifier.size(6.dp))
-        }
-        Text(if (checking) "检查中…" else "检查更新")
-    }
+    // [2027-01-01 优化 14] 更新检查按钮统一为清晰胶囊边界
+    CapsuleButton(
+        text = if (checking) "检查中…" else "检查更新",
+        onClick = onClick,
+        enabled = !checking,
+        accent = true,
+        minHeight = 46.dp,
+    )
 }
 
 private fun frameGenSummary(cfg: FrameGenConfig): String {
@@ -1395,6 +1548,38 @@ private fun FrameGenSettingsContent(
     }
 }
 
+private const val MAX_IMPORT_CHARS = 2 * 1024 * 1024
+
+/** [2027-01-01 优化 06] 限制导入文件大小并避免在主线程读取用户选择的文档。 */
+private fun readUriTextLimited(context: Context, uri: android.net.Uri, maxChars: Int): String? {
+    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+        val limit = maxChars.toLong() * 4L
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(32 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > limit) error("文件过大（上限约 ${maxChars / 1024 / 1024} MB）")
+            out.write(buf, 0, n)
+        }
+        out.toByteArray()
+    } ?: return null
+    return bytes.toString(Charsets.UTF_8)
+}
+
+/** [2027-01-01 优化 06] 写入 SAF 文档；调用方需在 IO 线程执行。 */
+private fun writeUriText(context: Context, uri: android.net.Uri, text: String): Boolean {
+    return try {
+        val out = context.contentResolver.openOutputStream(uri) ?: return false
+        out.use { stream -> stream.write(text.toByteArray(Charsets.UTF_8)) }
+        true
+    } catch (_: Throwable) {
+        false
+    }
+}
+
 @Composable
 private fun ConnectionDialog(
     existing: WebDavConnection?,
@@ -1432,6 +1617,14 @@ private fun ConnectionDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (url.trim().startsWith("http://", ignoreCase = true)) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "注意：HTTP 为明文连接，账号密码与内容不会被加密，建议优先使用 HTTPS。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("匿名访问", modifier = Modifier.weight(1f))
@@ -1471,19 +1664,23 @@ private fun ConnectionDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            CapsuleButton(
+                text = "保存",
+                accent = true,
                 onClick = {
                     onSave(name, url, user, pass.ifBlank { null }, anon)
                 },
                 enabled = name.isNotBlank() && url.isNotBlank(),
-            ) { Text("保存") }
+            )
         },
         dismissButton = {
-            Row {
-                TextButton(onClick = { onTest(name, url, user, pass, anon) }, enabled = !testing) {
-                    Text(if (testing) "测试中…" else "测试")
-                }
-                TextButton(onClick = onDismiss) { Text("取消") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CapsuleButton(
+                    text = if (testing) "测试中…" else "测试",
+                    onClick = { onTest(name, url, user, pass, anon) },
+                    enabled = !testing,
+                )
+                CapsuleButton(text = "取消", onClick = onDismiss)
             }
         },
     )
@@ -1539,11 +1736,13 @@ private fun MacroDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            CapsuleButton(
+                text = "保存",
+                accent = true,
                 onClick = { onSave(label, command, toggle, prop) },
                 enabled = label.isNotBlank() && command.isNotBlank(),
-            ) { Text("保存") }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { CapsuleButton(text = "取消", onClick = onDismiss) },
     )
 }

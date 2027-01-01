@@ -1,8 +1,11 @@
 package com.bbfg.player.ui
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -134,6 +138,7 @@ import com.bbfg.player.util.isAudioFile
 import com.bbfg.player.util.isPlayableMedia
 import com.bbfg.player.util.isVideoFile
 import com.bbfg.player.webdav.LocalRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -146,12 +151,19 @@ fun LibraryScreen(
     val vm: LibraryViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    // [2027-01-01 优化 10] 网格状态提升到页面级，切换目录/视图时保留滚动位置
+    val gridState = rememberLazyGridState()
     val windowLayout = rememberWindowLayout()
     var showUrlDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var pendingExcludeFolder by remember { mutableStateOf<MediaEntry?>(null) }
     val store = remember { (context.applicationContext as LsfgApp).settings }
     var history by remember { mutableStateOf(store.history()) }
+    // [2027-01-01 优化 10] 历史按 URL 建索引，卡片进度/已看完查询 O(1)
+    val historyByUrl = remember(history) { history.associateBy { it.url } }
+    val fallbackLocation = remember(state.crumbTitles) {
+        state.crumbTitles.joinToString(" / ").takeIf { it.isNotBlank() }
+    }
     // [T03] 整机视频根视图：按文件夹（默认）/ 所有视频（扁平列表，带时长）
     val atFolderRoot = state.isLocal && state.currentUrl == LocalRepository.DEVICE_VIDEOS_URI
     val atAllVideosRoot = state.isLocal && state.currentUrl == LocalRepository.DEVICE_VIDEOS_ALL_URI
@@ -205,11 +217,17 @@ fun LibraryScreen(
         exitMultiSelect()
     }
 
-    LaunchedEffect(state.scrollIndex, state.currentUrl) {
-        if (state.scrollIndex > 0) listState.scrollToItem(state.scrollIndex)
+    // 仅在目录/视图切换时恢复滚动位置，避免滚动过程中 scrollIndex 变化反向打断用户滑动
+    LaunchedEffect(state.currentUrl, state.gridMode) {
+        val target = state.scrollIndex.coerceAtLeast(0)
+        if (state.gridMode) gridState.scrollToItem(target)
+        else listState.scrollToItem(target)
     }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { vm.onScroll(it) }
+    LaunchedEffect(listState, gridState, state.gridMode) {
+        val usingGrid = state.gridMode
+        snapshotFlow {
+            if (usingGrid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
+        }.collect { vm.onScroll(it) }
     }
 
     BackHandler {
@@ -337,6 +355,7 @@ fun LibraryScreen(
                 onSelectSource = { vm.selectSource(it) },
                 onSwitchDeviceVideoMode = { vm.switchDeviceVideoMode(it) },
                 onQueryChange = { vm.setQuery(it) },
+                onBack = { vm.goBack() },
                 onPlayResume = { h ->
                     onPlay(
                         PlayerRequest(
@@ -429,7 +448,6 @@ fun LibraryScreen(
         }
 
         if (state.gridMode) {
-            val gridState = rememberLazyGridState()
             // [2026-12-29 手机适配] 手机竖屏固定 2 列（小屏也稳定 2 列），间距收紧；平板/横屏保持自适应多列
             val gridEdge = if (windowLayout.isCompactWidth) 8.dp else 12.dp
             val gridGap = if (windowLayout.isCompactWidth) 8.dp else 10.dp
@@ -454,7 +472,7 @@ fun LibraryScreen(
                     gridItems(state.entries, key = { it.url }) { entry ->
                         MediaGridCard(
                             entry = entry,
-                            history = history,
+                            historyByUrl = historyByUrl,
                             multiSelectMode = multiSelectMode,
                             selected = entry.url in selectedUrls,
                             compact = windowLayout.isCompactWidth,
@@ -479,7 +497,7 @@ fun LibraryScreen(
                     items(state.entries, key = { it.url }) { entry ->
                         MediaRow(
                             entry = entry,
-                            fallbackLocation = state.crumbTitles.joinToString(" / ").takeIf { it.isNotBlank() },
+                            fallbackLocation = fallbackLocation,
                             resolveFolderFromUri = inAllVideos,
                             multiSelectMode = multiSelectMode,
                             selected = entry.url in selectedUrls,
@@ -836,6 +854,7 @@ private fun LibraryHeader(
     onSelectSource: (String) -> Unit,
     onSwitchDeviceVideoMode: (Boolean) -> Unit,
     onQueryChange: (String) -> Unit,
+    onBack: () -> Unit,
     onPlayResume: (HistoryEntry) -> Unit,
     onAddAllToPlaylist: () -> Unit,
     onShuffleAll: () -> Unit,
@@ -844,7 +863,25 @@ private fun LibraryHeader(
     val scheme = MaterialTheme.colorScheme
     val palette = rememberLiquidGlassPalette()
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        SourceSelector(state, onSelectSource)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SourceSelector(
+                state = state,
+                onSelect = onSelectSource,
+                modifier = Modifier.weight(1f),
+            )
+            // [2027-01-01] 进入子目录后显示返回按钮，替代只能依赖屏幕边缘滑动返回
+            if (state.crumbTitles.size > 1) {
+                BrandActionPill(
+                    text = "返回",
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    onClick = onBack,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
 
         // [T03] 整机视频根视图切换：按文件夹（默认）/ 所有视频，内容层实色分段控件（选中态中性单色）
         if (atFolderRoot || atAllVideosRoot) {
@@ -939,9 +976,20 @@ private fun LibraryHeader(
         }
 
         // 搜索栏属于功能层：保留液态玻璃材质
+        // [2027-01-01 优化 10] 搜索输入本地即时回显，180ms 防抖后再过滤/排序，避免大目录逐键卡顿
+        var queryInput by remember { mutableStateOf(state.query) }
+        LaunchedEffect(state.query) {
+            if (state.query != queryInput) queryInput = state.query
+        }
+        LaunchedEffect(queryInput) {
+            if (queryInput != state.query) {
+                delay(180)
+                onQueryChange(queryInput)
+            }
+        }
         OutlinedTextField(
-            value = state.query,
-            onValueChange = onQueryChange,
+            value = queryInput,
+            onValueChange = { queryInput = it },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 10.dp)
@@ -1143,12 +1191,16 @@ private fun LibraryStatus(state: LibraryUiState, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun SourceSelector(state: LibraryUiState, onSelect: (String) -> Unit) {
+private fun SourceSelector(
+    state: LibraryUiState,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var expanded by remember { mutableStateOf(false) }
     val current = state.sources.firstOrNull { it.key == state.selectedKey }
     val scheme = MaterialTheme.colorScheme
     val palette = rememberLiquidGlassPalette()
-    Box(Modifier.fillMaxWidth()) {
+    Box(modifier) {
         Row(
             Modifier
                 .contentSolidSurface(shape = RoundedCornerShape(50), palette = palette)
@@ -1207,6 +1259,15 @@ private fun VideoThumbnailBox(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // [2027-01-01 优化 10] 低内存设备/旧系统跳过 RenderEffect 模糊填充，降低列表滚动 GPU 压力
+    val allowBlur = remember {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            false
+        } else {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am?.isLowRamDevice != true
+        }
+    }
     val thumb by produceState<Bitmap?>(initialValue = null, entry.url) {
         value = if (!entry.isDirectory && isVideoFile(entry.name) && entry.url.startsWith("content://")) {
             LocalRepository.loadVideoThumbnail(context.applicationContext, entry.url)
@@ -1231,20 +1292,22 @@ private fun VideoThumbnailBox(
         val bmp = thumb
         if (bmp != null) {
             val imageBitmap = bmp.asImageBitmap()
-            // [PATCH-09] 底层毛玻璃模糊填充 + 顶层完整 Fit 显示（不裁切视频画面）
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.25f)),
-            )
+            // [PATCH-09][优化 10] 仅非低内存设备保留轻量毛玻璃填充（半径 18→10dp），顶层保持完整 Fit 画面
+            if (allowBlur) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(10.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.25f)),
+                )
+            }
             Image(
                 bitmap = imageBitmap,
                 contentDescription = entry.name,
@@ -1280,17 +1343,15 @@ private fun entryDurationSeconds(entry: MediaEntry, h: HistoryEntry?): Double =
         else -> 0.0
     }
 
-private fun entryProgress(entry: MediaEntry, history: List<HistoryEntry>): Float {
-    if (entry.isDirectory) return 0f
-    val h = history.firstOrNull { it.url == entry.url } ?: return 0f
+private fun entryProgress(entry: MediaEntry, h: HistoryEntry?): Float {
+    if (entry.isDirectory || h == null) return 0f
     val dur = entryDurationSeconds(entry, h)
     if (dur <= 0.0) return 0f
     return (h.position / dur).coerceIn(0.0, 1.0).toFloat()
 }
 
-private fun entryFinished(entry: MediaEntry, history: List<HistoryEntry>): Boolean {
-    if (entry.isDirectory) return false
-    val h = history.firstOrNull { it.url == entry.url } ?: return false
+private fun entryFinished(entry: MediaEntry, h: HistoryEntry?): Boolean {
+    if (entry.isDirectory || h == null) return false
     val dur = entryDurationSeconds(entry, h)
     if (h.duration > 0.0 && h.position >= h.duration - 5.0) return true
     return dur > 0.0 && h.position / dur >= 0.95
@@ -1300,7 +1361,7 @@ private fun entryFinished(entry: MediaEntry, history: List<HistoryEntry>): Boole
 @Composable
 private fun MediaGridCard(
     entry: MediaEntry,
-    history: List<HistoryEntry> = emptyList(),
+    historyByUrl: Map<String, HistoryEntry> = emptyMap(),
     multiSelectMode: Boolean = false,
     selected: Boolean = false,
     compact: Boolean = false,
@@ -1310,8 +1371,9 @@ private fun MediaGridCard(
     val scheme = MaterialTheme.colorScheme
     val palette = rememberLiquidGlassPalette()
     val cardPadding = if (compact) 6.dp else 8.dp
-    val progress = entryProgress(entry, history)
-    val finished = entryFinished(entry, history)
+    val historyEntry = historyByUrl[entry.url]
+    val progress = entryProgress(entry, historyEntry)
+    val finished = entryFinished(entry, historyEntry)
     val cardShape = RoundedCornerShape(20.dp)
     // [2026-12-30] 内容层去玻璃化：媒体库卡片使用实色表面（浅色纯白 / 深色 #151922）+ 极淡 0.5dp 轮廓
     Box(
@@ -1472,14 +1534,19 @@ private fun MediaGridCard(
 
 
 // [PATCH-08] 列表模式改为纯文字展示（名称 + 目录地址 + 类型/大小/日期），不显示缩略图
+// [2027-01-01 优化 10] 复用线程本地日期格式器，避免每行每次重组新建 SimpleDateFormat
+private val entryDateFormat = object : ThreadLocal<java.text.SimpleDateFormat>() {
+    override fun initialValue(): java.text.SimpleDateFormat =
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+}
+
 private fun formatEntryDate(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return ""
     val millis = trimmed.toLongOrNull() ?: return trimmed
     if (millis <= 0L) return ""
     return runCatching {
-        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-            .format(java.util.Date(millis))
+        entryDateFormat.get()!!.format(java.util.Date(millis))
     }.getOrDefault("")
 }
 

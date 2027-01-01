@@ -4,14 +4,20 @@ import android.util.Xml
 import com.bbfg.player.data.MediaEntry
 import com.bbfg.player.data.WebDavConnection
 import com.bbfg.player.nativecore.RustCoreBridge
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.xmlpull.v1.XmlPullParser
 import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class WebDavException(val code: Int, message: String) : IOException(message)
 
@@ -28,6 +34,35 @@ class WebDavClient(
 
     fun list(url: String): List<MediaEntry> {
         val reqUrl = normalize(url)
+        http.newCall(buildListRequest(reqUrl)).execute().use { resp ->
+            return parseAndFilter(resp, reqUrl)
+        }
+    }
+
+    /** [2027-01-01 优化 13] 协程可取消版本：离开页面/切换目录时真正 cancel OkHttp 请求。 */
+    suspend fun listCancellable(url: String): List<MediaEntry> = suspendCancellableCoroutine { cont ->
+        val reqUrl = normalize(url)
+        val call = http.newCall(buildListRequest(reqUrl))
+        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { resp ->
+                        val result = parseAndFilter(resp, reqUrl)
+                        if (cont.isActive) cont.resume(result)
+                    }
+                } catch (t: Throwable) {
+                    if (cont.isActive) cont.resumeWithException(t)
+                }
+            }
+        })
+    }
+
+    private fun buildListRequest(reqUrl: String): Request {
         val body = """
             <?xml version="1.0" encoding="utf-8"?>
             <d:propfind xmlns:d="DAV:">
@@ -40,32 +75,41 @@ class WebDavClient(
               </d:prop>
             </d:propfind>
         """.trimIndent()
-
-        val request = Request.Builder()
+        return Request.Builder()
             .url(reqUrl)
             .method("PROPFIND", body.toRequestBody("application/xml; charset=utf-8".toMediaType()))
             .header("Depth", "1")
             .header("Accept", "application/xml, text/xml, */*")
             .apply { authHeader?.let { header("Authorization", it) } }
             .build()
+    }
 
-        http.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw WebDavException(resp.code, "WebDAV ${resp.code} ${resp.message}")
-            }
-            val stream = resp.body?.byteStream() ?: throw IOException("empty response")
-            val entries = parse(stream, reqUrl)
-            val reqPath = reqUrl.toHttpUrlOrNull()?.encodedPath?.trimEnd('/')
-            return entries.filter { e ->
-                val p = e.url.toHttpUrlOrNull()?.encodedPath?.trimEnd('/')
-                !(e.isDirectory && p == reqPath)
-            }
+    private fun parseAndFilter(resp: Response, reqUrl: String): List<MediaEntry> {
+        if (!resp.isSuccessful) {
+            throw WebDavException(resp.code, "WebDAV ${resp.code} ${resp.message}")
+        }
+        val stream = resp.body?.byteStream() ?: throw IOException("empty response")
+        val entries = parse(stream, reqUrl)
+        val reqPath = reqUrl.toHttpUrlOrNull()?.encodedPath?.trimEnd('/')
+        return entries.filter { e ->
+            val p = e.url.toHttpUrlOrNull()?.encodedPath?.trimEnd('/')
+            !(e.isDirectory && p == reqPath)
         }
     }
 
     private fun normalize(url: String): String {
-        var u = url.trim()
-        if (u.isEmpty()) return conn.baseUrl
+        val raw = url.trim()
+        if (raw.isEmpty()) return conn.baseUrl
+        conn.baseUrl.toHttpUrlOrNull()?.let { base ->
+            val resolved = base.resolve(raw) ?: return@let
+            var s = resolved.toString()
+            if (!s.endsWith("/")) {
+                val last = s.substringAfterLast('/')
+                if (!last.contains('.')) s = "$s/"
+            }
+            return s
+        }
+        var u = raw
         if (!u.contains("://")) {
             u = (if (conn.baseUrl.startsWith("https://")) "https://" else "http://") + u
         }
@@ -77,7 +121,8 @@ class WebDavClient(
     }
 
     private fun parse(stream: java.io.InputStream, reqUrl: String): List<MediaEntry> {
-        val bytes = stream.readBytes()
+        // [2027-01-01 优化 13] 限制 PROPFIND 响应体积，避免异常超大 XML 导致内存峰值
+        val bytes = readLimited(stream, MAX_XML_BYTES)
         // [2027-01-01 路线 A] 纯 XML 解析优先走 Rust 核心库；失败/未加载时回退原 Kotlin PullParser
         val rustEntries = RustCoreBridge.parseWebDavXml(bytes.toString(Charsets.UTF_8))
         if (rustEntries != null) {
@@ -154,5 +199,23 @@ class WebDavClient(
             event = parser.next()
         }
         return out
+    }
+
+    private fun readLimited(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) throw IOException("WebDAV 响应超过上限（$maxBytes 字节）")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    companion object {
+        private const val MAX_XML_BYTES = 8 * 1024 * 1024
     }
 }

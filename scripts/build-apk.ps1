@@ -68,7 +68,8 @@ param(
     [string]$AndroidSdk,
     [string]$GradleExe,
     [string]$LogDir,
-    [switch]$Stacktrace
+    [switch]$Stacktrace,
+    [switch]$SkipRust
 )
 
 $ErrorActionPreference = 'Stop'
@@ -145,6 +146,25 @@ Write-Host "[build] ANDROID_HOME = $env:ANDROID_HOME"
 Write-Host "[build] gradle     = $GradleExe"
 Write-Host "[build] task       = $($taskList -join ' ')"
 Write-Host "[build] log        = $logFile"
+
+# [2027-01-01 优化 01] 打包类任务自动尝试构建 Rust 核心库；缺 NDK/cargo 时保留 Kotlin 自动回退，不阻塞构建
+$isPackageTask = $taskList | Where-Object { $_ -match '^(assemble|bundle|package)' }
+if ($isPackageTask -and -not $SkipRust) {
+    $rustScript = Join-Path $RepoRoot 'scripts\build-rust.ps1'
+    if (Test-Path -LiteralPath $rustScript) {
+        Write-Host '[build] 尝试构建 Rust 核心库 libbbfg_core.so ...'
+        & pwsh -NoProfile -File $rustScript -RepoRoot $RepoRoot
+        $rustExit = $LASTEXITCODE
+        if ($rustExit -eq 0) {
+            Write-Host '[build] Rust 核心库构建完成，将打包 libbbfg_core.so'
+        } elseif ($rustExit -eq 2 -or $rustExit -eq 3) {
+            Write-Host "[build] Rust 核心库未构建 (exit=$rustExit)，保留 Kotlin 自动回退实现"
+        } else {
+            Write-Host "[build] Rust 核心库构建失败 (exit=$rustExit)，停止构建以避免发布缺少核心库的包"
+            exit $rustExit
+        }
+    }
+}
 
 Set-Content -Path $logFile -Value '' -Encoding utf8
 & $GradleExe @gradleArgs 2>&1 | ForEach-Object {

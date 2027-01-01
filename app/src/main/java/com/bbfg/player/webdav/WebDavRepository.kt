@@ -17,12 +17,12 @@ object WebDavRepository {
 
     suspend fun list(conn: WebDavConnection, password: String, url: String): List<MediaEntry> =
         withContext(Dispatchers.IO) {
-            WebDavClient(conn, password, http).list(url)
+            WebDavClient(conn, password, http).listCancellable(url)
         }
 
     suspend fun test(conn: WebDavConnection, password: String): String =
         withContext(Dispatchers.IO) {
-            val entries = WebDavClient(conn, password, http).list(conn.baseUrl)
+            val entries = WebDavClient(conn, password, http).listCancellable(conn.baseUrl)
             "OK · ${entries.size} 项"
         }
 }

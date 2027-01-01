@@ -17,12 +17,15 @@ import com.bbfg.player.data.WebDavConnection
 import com.bbfg.player.lsfg.LsfgFramegen
 import com.bbfg.player.player.MpvConfManager
 import com.bbfg.player.player.MpvController
+import com.bbfg.player.util.DiagLog
 import com.bbfg.player.webdav.WebDavRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -81,10 +84,16 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         username: String,
         passwordPlain: String?,
         anonymous: Boolean,
-    ) {
-        val encrypted = when {
-            passwordPlain.isNullOrEmpty() -> existing?.encryptedPassword ?: ""
-            else -> Crypto.encrypt(passwordPlain)
+    ): Boolean {
+        val encrypted = try {
+            when {
+                anonymous -> ""
+                passwordPlain.isNullOrEmpty() -> existing?.encryptedPassword ?: ""
+                else -> Crypto.encrypt(passwordPlain)
+            }
+        } catch (t: Throwable) {
+            DiagLog.log("settings", "保存 WebDAV 连接失败：${t.message}")
+            return false
         }
         val conn = WebDavConnection(
             id = existing?.id ?: java.util.UUID.randomUUID().toString(),
@@ -96,6 +105,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         )
         settings.upsertConnection(conn)
         _state.update { it.copy(connections = settings.connections()) }
+        return true
     }
 
     private fun normalizeBaseUrl(url: String): String {
@@ -183,11 +193,15 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun testConnection(conn: WebDavConnection, passwordPlain: String?) {
         viewModelScope.launch {
             _state.update { it.copy(testing = true, testMessage = null) }
-            val password = when {
-                passwordPlain.isNullOrEmpty() -> settings.passwordOf(conn)
-                else -> passwordPlain
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val password = when {
+                        passwordPlain.isNullOrEmpty() -> settings.passwordOf(conn)
+                        else -> passwordPlain
+                    }
+                    WebDavRepository.test(conn, password)
+                }
             }
-            val result = runCatching { WebDavRepository.test(conn, password) }
             _state.update {
                 it.copy(
                     testing = false,

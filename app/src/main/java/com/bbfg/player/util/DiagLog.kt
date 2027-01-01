@@ -7,6 +7,9 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Persistent diagnostic log used to capture crashes (including native mpv
@@ -20,12 +23,23 @@ object DiagLog {
 
     private val lock = Any()
     private var logDir: File? = null
-    private var currentFile: File? = null
+    @Volatile private var currentFile: File? = null
     private var sessionMarker: File? = null
     private var previousRunCrashed = false
     private var installed = false
     private var cleanMarked = false
     private var truncated = false
+
+    // [2027-01-01 优化 05] 日志异步落盘：热路径只做入队，由单后台线程顺序写入，队列满时丢弃最旧任务避免内存膨胀
+    private val writer: ThreadPoolExecutor = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(4096),
+        { r -> Thread(r, "diag-log-writer").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
 
     private val timeFormat = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat =
@@ -67,6 +81,18 @@ object DiagLog {
 
     fun log(tag: String, message: String) {
         val file = currentFile ?: return
+        runCatching {
+            writer.execute { appendLine(file, tag, message) }
+        }
+    }
+
+    /** 同步写入（仅用于崩溃处理器/启动阶段等必须落盘的场景）。 */
+    private fun logSync(tag: String, message: String) {
+        val file = currentFile ?: return
+        appendLine(file, tag, message)
+    }
+
+    private fun appendLine(file: File, tag: String, message: String) {
         val line = "${timestamp()} [$tag] ${redact(message)}\n"
         synchronized(lock) {
             if (truncated) return
@@ -81,6 +107,12 @@ object DiagLog {
         }
     }
 
+    private fun flush() {
+        runCatching {
+            writer.submit {}.get(1500L, TimeUnit.MILLISECONDS)
+        }
+    }
+
     fun log(tag: String, error: Throwable) {
         log(tag, error.stackTraceToString())
     }
@@ -88,6 +120,7 @@ object DiagLog {
     fun markClean() {
         if (cleanMarked) return
         cleanMarked = true
+        flush()
         synchronized(lock) {
             runCatching { sessionMarker?.delete() }
             currentFile?.let { file -> runCatching { file.appendText("\n$CLEAN_MARKER\n") } }
@@ -115,6 +148,7 @@ object DiagLog {
     fun read(file: File): String = runCatching { file.readText() }.getOrDefault("读取日志失败")
 
     fun exportReport(context: Context): String {
+        flush()
         val sb = StringBuilder()
         sb.append(header(context))
         sb.append("previous_run_unclean=").append(previousRunCrashed).append('\n')
@@ -164,31 +198,43 @@ object DiagLog {
      * ~1 MB, so the full report (several files) cannot be shared as text.
      */
     fun exportShareReport(context: Context): String {
+        flush()
         val sb = StringBuilder()
         sb.append(header(context))
         sb.append("previous_run_unclean=").append(previousRunCrashed).append('\n')
         val latest = latest()
         if (latest != null) {
-            sb.append("\n--- 最新 Kotlin 日志（末尾 256 KB）---\n")
-            sb.append(readTail(latest, 256 * 1024))
+            sb.append("\n--- 最新 Kotlin 日志（末尾 120 KB）---\n")
+            sb.append(readTail(latest, 120 * 1024))
             if (!sb.endsWith("\n")) sb.append('\n')
         }
         val nativeLog = logDir?.let { File(it, "native-lsfg.log") }
         if (nativeLog != null && nativeLog.isFile) {
-            sb.append("\n--- 原生 FXFG 日志（末尾 256 KB）---\n")
-            sb.append(readTail(nativeLog, 256 * 1024))
+            sb.append("\n--- 原生 FXFG 日志（末尾 80 KB）---\n")
+            sb.append(readTail(nativeLog, 80 * 1024))
             if (!sb.endsWith("\n")) sb.append('\n')
         }
         sb.append("\n--- 自动分析 ---\n")
         sb.append(analyze()).append('\n')
-        return sb.toString()
+        // Binder 事务安全上限：字符串按 UTF-16 打包，控制在 ~300k 字符以内（约 600KB）
+        return if (sb.length > 300_000) sb.substring(sb.length - 300_000) else sb.toString()
     }
 
     fun analyze(): String {
+        flush()
         val nativeLog = logDir?.let { File(it, "native-lsfg.log") }
-        val text = files().take(3).joinToString("\n") { read(it) } +
-            if (nativeLog != null && nativeLog.isFile) "\n" + readTail(nativeLog, 256 * 1024) else ""
+        val nativeCrash = logDir?.let { File(it, "native-lsfg-crash.txt") }
+        val text = buildString {
+            files().take(3).forEach { append(read(it)).append('\n') }
+            if (nativeCrash != null && nativeCrash.isFile) append(read(nativeCrash)).append('\n')
+            if (nativeLog != null && nativeLog.isFile) append(readTail(nativeLog, 128 * 1024))
+        }
         if (text.isBlank()) return "暂无日志可分析。"
+        val lines = text.lineSequence().toList()
+        val errorWord = Regex("(?i)(fail|error|unsupported|unable|abort|fatal|denied|refused)")
+        fun hasErrorLine(vararg needles: String): Boolean = lines.any { line ->
+            needles.any { line.contains(it, ignoreCase = true) } && errorWord.containsMatchIn(line)
+        }
         val findings = ArrayList<String>()
         if (Regex("(?i)sigsegv|sigabrt|abort message|fatal signal|tombstone").containsMatchIn(text)) {
             findings.add("检测到原生崩溃信号（SIGSEGV/SIGABRT 等），通常发生在 libmpv/FFmpeg 渲染或解码阶段。")
@@ -196,17 +242,14 @@ object DiagLog {
         if (text.contains("mpv is not initialized") || text.contains("mpv is not created")) {
             findings.add("libmpv 生命周期错误：内核在未初始化/已销毁时被调用。")
         }
-        if (Regex("(?i)context init failed|failed to acquire|egl|opengl|gpu-context").containsMatchIn(text)) {
+        // 仅当同一行同时出现 EGL/gpu-context/opengl 与错误词时才判定失败，避免正常选项日志误报
+        if (hasErrorLine("egl", "opengl", "gpu-context", "context init", "failed to acquire")) {
             findings.add("视频输出/EGL 上下文初始化失败，疑似 vo=gpu / gpu-context=android 不兼容。")
         }
-        if (Regex("(?i)mediacodec|hwdec").containsMatchIn(text) &&
-            Regex("(?i)error|fail|unsupported").containsMatchIn(text)
-        ) {
+        if (hasErrorLine("mediacodec", "hwdec")) {
             findings.add("硬件解码（mediacodec/hwdec）报错，可尝试在 mpv.conf 改为 hwdec=no。")
         }
-        if (Regex("(?i)vo=|gpu-next|libplacebo").containsMatchIn(text) &&
-            Regex("(?i)error|fail").containsMatchIn(text)
-        ) {
+        if (hasErrorLine("vo=", "gpu-next", "libplacebo")) {
             findings.add("渲染器选项报错，可在 mpv.conf 里尝试 vo=gpu 或 vo=gpu-next。")
         }
         if (Regex("(?i)createSwapchain|vkCreateAndroidSurfaceKHR|NATIVE_WINDOW_IN_USE").containsMatchIn(text)) {
@@ -220,6 +263,7 @@ object DiagLog {
     }
 
     fun clearHistory() {
+        flush()
         val current = currentFile
         files().forEach { f -> if (f != current) runCatching { f.delete() } }
     }
@@ -235,8 +279,10 @@ object DiagLog {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
-                log("crash", "未捕获异常，线程=${thread.name}")
-                log("crash", throwable)
+                // 崩溃路径同步落盘，确保日志不会因进程退出而丢失
+                flush()
+                logSync("crash", "未捕获异常，线程=${thread.name}")
+                logSync("crash", throwable.stackTraceToString())
             }
             if (previous != null) {
                 previous.uncaughtException(thread, throwable)

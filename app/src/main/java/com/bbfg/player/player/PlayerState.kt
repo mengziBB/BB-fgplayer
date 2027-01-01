@@ -8,7 +8,6 @@ data class PlayerState(
     val ready: Boolean = false,
     val playing: Boolean = false,
     val paused: Boolean = false,
-    val position: Double = 0.0,
     val duration: Double = 0.0,
     val speed: Double = 1.0,
     val volume: Double = 100.0,

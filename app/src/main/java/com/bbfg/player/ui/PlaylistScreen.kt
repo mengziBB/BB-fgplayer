@@ -161,7 +161,8 @@ fun PlaylistScreen(onPlay: (PlayerRequest) -> Unit) {
                         onClick = {
                             val target = selected ?: return@TextButton
                             val count = selectedUrls.size
-                            selectedUrls.forEach { url -> store.removeFromPlaylist(target.id, url) }
+                            // [2027-01-01 优化 06] 批量移除单次事务写入，避免 N 次全量 JSON 序列化
+                            store.removeFromPlaylist(target.id, selectedUrls)
                             selectedUrls = emptySet()
                             multiSelectMode = false
                             reload(target.id)

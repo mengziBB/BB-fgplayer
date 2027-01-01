@@ -25,7 +25,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,11 +40,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bbfg.player.ui.theme.PlayerGlassVariant
 import com.bbfg.player.ui.theme.liquidGlassSurface
 import com.bbfg.player.ui.theme.rememberLiquidGlassPalette
 import com.bbfg.player.util.formatTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
@@ -161,6 +165,10 @@ internal fun SkipMarkerSheet(
         previewFailed = bitmap == null
     }
 
+    val rowPalette = rememberLiquidGlassPalette(
+        player = true,
+        playerVariant = PlayerGlassVariant.Clear,
+    )
     Column(
         Modifier
             .fillMaxSize()
@@ -182,55 +190,73 @@ internal fun SkipMarkerSheet(
                     fontWeight = if (savedFlash) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
-            TextButton(onClick = onDismiss) { Text("完成", color = Color.White) }
+            PanelFilterChip(selected = false, onClick = onDismiss, text = "完成")
         }
         Spacer(Modifier.height(8.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("跳过片头", color = Color.White, fontWeight = FontWeight.Medium)
-                Text(
-                    if (introEnabled) {
-                        "已开启 · ${formatTime(introSec.toDouble())}"
-                    } else {
-                        "未开启 · 预设 ${formatTime(introSec.toDouble())}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (introEnabled) Color(0xFF9CF1F0) else Color.White.copy(alpha = 0.68f),
-                )
-            }
-            Switch(
-                checked = introEnabled,
-                onCheckedChange = { checked ->
-                    mode = SkipMarkerMode.INTRO
-                    if (checked && introSec <= 0) onIntroSecChange(85)
-                    onIntroEnabledChange(checked)
-                },
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("跳过片尾", color = Color.White, fontWeight = FontWeight.Medium)
-                val outroStatus = if (durationKnown) {
-                    "距结尾 ${formatTime(outroSec.toDouble())} · 触发位置 " +
-                        formatTime((duration - outroSec).coerceAtLeast(0.0))
-                } else {
-                    "距结尾 ${formatTime(outroSec.toDouble())} · 触发位置未知"
+        // [2027-01-01 优化 14] 开关行使用胶囊边框包裹，强化可点击边界
+        Box(
+            Modifier.fillMaxWidth().liquidGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                palette = rowPalette,
+                borderWidth = 1.dp,
+            ).padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("跳过片头", color = Color.White, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (introEnabled) {
+                            "已开启 · ${formatTime(introSec.toDouble())}"
+                        } else {
+                            "未开启 · 预设 ${formatTime(introSec.toDouble())}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (introEnabled) Color(0xFF9CF1F0) else Color.White.copy(alpha = 0.68f),
+                    )
                 }
-                Text(
-                    if (outroEnabled) "已开启 · $outroStatus" else "未开启 · 预设 $outroStatus",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (outroEnabled) Color(0xFF9CF1F0) else Color.White.copy(alpha = 0.68f),
+                Switch(
+                    checked = introEnabled,
+                    onCheckedChange = { checked ->
+                        mode = SkipMarkerMode.INTRO
+                        if (checked && introSec <= 0) onIntroSecChange(85)
+                        onIntroEnabledChange(checked)
+                    },
                 )
             }
-            Switch(
-                checked = outroEnabled,
-                onCheckedChange = { checked ->
-                    mode = SkipMarkerMode.OUTRO
-                    if (checked && outroSec <= 0) onOutroSecChange(90)
-                    onOutroEnabledChange(checked)
-                },
-            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier.fillMaxWidth().liquidGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                palette = rowPalette,
+                borderWidth = 1.dp,
+            ).padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("跳过片尾", color = Color.White, fontWeight = FontWeight.Medium)
+                    val outroStatus = if (durationKnown) {
+                        "距结尾 ${formatTime(outroSec.toDouble())} · 触发位置 " +
+                            formatTime((duration - outroSec).coerceAtLeast(0.0))
+                    } else {
+                        "距结尾 ${formatTime(outroSec.toDouble())} · 触发位置未知"
+                    }
+                    Text(
+                        if (outroEnabled) "已开启 · $outroStatus" else "未开启 · 预设 $outroStatus",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (outroEnabled) Color(0xFF9CF1F0) else Color.White.copy(alpha = 0.68f),
+                    )
+                }
+                Switch(
+                    checked = outroEnabled,
+                    onCheckedChange = { checked ->
+                        mode = SkipMarkerMode.OUTRO
+                        if (checked && outroSec <= 0) onOutroSecChange(90)
+                        onOutroEnabledChange(checked)
+                    },
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
 
@@ -312,8 +338,13 @@ internal fun SkipMarkerSheet(
         )
         Spacer(Modifier.height(4.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PanelWideCapsule(
+                text = "设为当前播放位置",
                 onClick = {
                     if (mode == SkipMarkerMode.INTRO) {
                         onIntroSecChange(position.roundToInt().coerceIn(0, 600))
@@ -323,21 +354,18 @@ internal fun SkipMarkerSheet(
                         )
                     }
                 },
+                modifier = Modifier.weight(1f),
                 enabled = mode == SkipMarkerMode.INTRO || durationKnown,
-            ) {
-                Text(
-                    "设为当前播放位置",
-                    color = if (mode == SkipMarkerMode.INTRO || durationKnown) {
-                        Color.White
-                    } else {
-                        Color.White.copy(alpha = 0.35f)
-                    },
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onDisableAll) {
-                Text("清除全部（关闭）", color = Color(0xFFFFB4AB))
-            }
+                minHeight = 48.dp,
+                fontSize = 13.sp,
+            )
+            PanelWideCapsule(
+                text = "清除全部",
+                onClick = onDisableAll,
+                modifier = Modifier.weight(1f),
+                minHeight = 48.dp,
+                fontSize = 13.sp,
+            )
         }
         Text(
             "开启后：片头在起播时自动跳到设定时间；片尾在到达触发位置时按播放模式切下一集，无法继续时停在结尾并提示。每个视频每轮播放仅自动触发一次。",
@@ -455,6 +483,8 @@ private class SkipPreviewLoader(context: Context) {
     private val cache = object : LruCache<String, Bitmap>(12 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
     }
+    // [2027-01-01 优化 11] 串行化阻塞的 MediaMetadataRetriever 取帧，避免快速拖动并发解码
+    private val loadMutex = Mutex()
 
     fun cached(url: String, positionSec: Double): Bitmap? = cache.get(cacheKey(url, positionSec))
 
@@ -465,28 +495,32 @@ private class SkipPreviewLoader(context: Context) {
     suspend fun load(url: String, positionSec: Double): Bitmap? = withContext(Dispatchers.IO) {
         val key = cacheKey(url, positionSec)
         cache.get(key)?.let { return@withContext it }
-        runCatching {
-            val uri = Uri.parse(url)
-            val retriever = MediaMetadataRetriever()
-            try {
-                when (uri.scheme?.lowercase()) {
-                    "content" -> retriever.setDataSource(appContext, uri)
-                    "file" -> retriever.setDataSource(uri.path ?: url)
-                    null -> retriever.setDataSource(url)
-                    else -> return@withContext null
+        loadMutex.withLock {
+            ensureActive()
+            cache.get(key)?.let { return@withLock it }
+            runCatching {
+                val uri = Uri.parse(url)
+                val retriever = MediaMetadataRetriever()
+                try {
+                    when (uri.scheme?.lowercase()) {
+                        "content" -> retriever.setDataSource(appContext, uri)
+                        "file" -> retriever.setDataSource(uri.path ?: url)
+                        null -> retriever.setDataSource(url)
+                        else -> return@withLock null
+                    }
+                    val timeUs = (positionSec.coerceAtLeast(0.0) * 1_000_000.0).toLong()
+                    val raw = retriever.getFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    ) ?: return@withLock null
+                    val scaled = scaleDown(raw)
+                    cache.put(key, scaled)
+                    scaled
+                } finally {
+                    runCatching { retriever.release() }
                 }
-                val timeUs = (positionSec.coerceAtLeast(0.0) * 1_000_000.0).toLong()
-                val raw = retriever.getFrameAtTime(
-                    timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                ) ?: return@withContext null
-                val scaled = scaleDown(raw)
-                cache.put(key, scaled)
-                scaled
-            } finally {
-                runCatching { retriever.release() }
-            }
-        }.getOrNull()
+            }.getOrNull()
+        }
     }
 
     private fun cacheKey(url: String, positionSec: Double): String =

@@ -2,6 +2,7 @@ package com.bbfg.player.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -80,7 +83,10 @@ object AppUpdater {
     private const val KEY_SKIPPED_VERSION = "skipped_version"
     private const val KEY_API_BLOCKED_UNTIL = "api_blocked_until_ms"
     private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val FAILURE_RETRY_DELAY_MS = 5L * 60L * 1000L
     private const val MAX_NOTES_CHARS = 4000
+    private const val MAX_APK_BYTES = 256L * 1024L * 1024L
+    private const val MAX_TEXT_RESPONSE_BYTES = 8L * 1024L * 1024L
     private const val WEB_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; BB-fgplayer) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -98,6 +104,7 @@ object AppUpdater {
     private val downloadClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.MINUTES)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -107,6 +114,9 @@ object AppUpdater {
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
+
+    @Volatile
+    private var downloadCall: Call? = null
 
     @Volatile
     private var pendingInstallFile: File? = null
@@ -131,6 +141,14 @@ object AppUpdater {
 
     fun autoCheck(context: Context) {
         val app = context.applicationContext
+        // [2027-01-01 优化 02] 下载中/待安装/错误重试阶段绝不清理缓存，避免返回主界面时误删 .part 或已下载 APK
+        if (downloadJob?.isActive == true) return
+        when (_state.value) {
+            is UpdateUiState.Downloading,
+            is UpdateUiState.ReadyToInstall,
+            -> return
+            else -> Unit
+        }
         cleanupOldDownloads(app)
         val p = prefs(app)
         val now = System.currentTimeMillis()
@@ -139,13 +157,19 @@ object AppUpdater {
         checkNow(app, manual = false)
     }
 
-    /** 清理 cacheDir/updates 下旧的临时 APK，避免占用空间。 */
+    /** 清理 cacheDir/updates 下旧的临时 APK，避免占用空间；存在活跃下载或待安装包时跳过。 */
     fun cleanupOldDownloads(context: Context) {
+        if (downloadJob?.isActive == true) return
+        when (_state.value) {
+            is UpdateUiState.Downloading,
+            is UpdateUiState.ReadyToInstall,
+            -> return
+            else -> Unit
+        }
+        val dir = File(context.applicationContext.cacheDir, "updates")
+        if (!dir.exists()) return
         runCatching {
-            val dir = File(context.applicationContext.cacheDir, "updates")
-            if (dir.exists()) {
-                dir.listFiles()?.forEach { f -> if (f.isFile) f.delete() }
-            }
+            dir.listFiles()?.forEach { f -> if (f.isFile) f.delete() }
         }
     }
 
@@ -162,13 +186,13 @@ object AppUpdater {
             if (manual) post { onResult?.invoke("正在检查更新，请稍候…") }
             return
         }
-        // 无论手动还是自动，记录本次检查时间戳，避免自动检查短时间内重复请求
-        prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
         if (manual) _state.value = UpdateUiState.Checking
         checkJob = scope.launch {
             val outcome = runCatching { fetchLatestRelease(app) }
             withContext(Dispatchers.Main.immediate) {
                 outcome.onSuccess { info ->
+                    // [2027-01-01 优化 03] 仅成功完成检查后写入 24h 冷却时间，失败后 5 分钟可重试
+                    prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
                     if (info == null || !isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)) {
                         if (manual) _state.value = UpdateUiState.Idle
                         onResult?.invoke("已是最新版本（v${BuildConfig.VERSION_NAME}）")
@@ -188,6 +212,11 @@ object AppUpdater {
                         }
                     }
                 }.onFailure { e ->
+                    // 自动检查失败不锁死 24h：把上次检查时间回拨到 5 分钟后可再次尝试
+                    prefs(app).edit().putLong(
+                        KEY_LAST_CHECK,
+                        System.currentTimeMillis() - (AUTO_CHECK_INTERVAL_MS - FAILURE_RETRY_DELAY_MS),
+                    ).apply()
                     val msg = friendlyError(e, "检查更新失败")
                     DiagLog.log("update", "检查更新失败: ${e.message}")
                     _state.value = if (manual) {
@@ -256,7 +285,7 @@ object AppUpdater {
                     },
                 )
             }
-            val text = resp.body?.string().orEmpty()
+            val text = resp.body?.byteStream()?.use { readTextLimited(it, MAX_TEXT_RESPONSE_BYTES) }.orEmpty()
             if (text.isBlank()) throw IOException("GitHub 返回内容为空")
             val obj = JSONObject(text)
             if (obj.optBoolean("draft", false)) return null
@@ -374,8 +403,24 @@ object AppUpdater {
             .build()
         apiClient.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string().orEmpty()
+            return resp.body?.byteStream()?.use {
+                readTextLimited(it, MAX_TEXT_RESPONSE_BYTES)
+            }.orEmpty()
         }
+    }
+
+    private fun readTextLimited(input: java.io.InputStream, maxBytes: Long): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(32 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) throw IOException("响应内容超过安全上限")
+            out.write(buf, 0, n)
+        }
+        return out.toString("UTF-8")
     }
 
     private data class WebAsset(
@@ -455,6 +500,33 @@ object AppUpdater {
         } ?: return
         if (downloadJob?.isActive == true) return
 
+        // [2027-01-01 优化 03] 仅允许 HTTPS 下载地址、限制安装包体积，并强制 SHA-256 与签名一致性校验
+        val apkUrl = info.apkUrl.toHttpUrlOrNull()
+        if (apkUrl == null || apkUrl.scheme != "https") {
+            _state.value = UpdateUiState.Error(
+                message = "更新下载地址无效或不是 HTTPS，已拒绝下载",
+                manual = true,
+                info = info,
+            )
+            return
+        }
+        if (info.apkSize > MAX_APK_BYTES) {
+            _state.value = UpdateUiState.Error(
+                message = "安装包超过允许的最大体积（${MAX_APK_BYTES / 1024 / 1024} MB）",
+                manual = true,
+                info = info,
+            )
+            return
+        }
+        if (info.sha256.isNullOrBlank()) {
+            _state.value = UpdateUiState.Error(
+                message = "发布附件缺少 SHA-256 校验值，已拒绝安装",
+                manual = true,
+                info = info,
+            )
+            return
+        }
+
         val dir = File(app.cacheDir, "updates").apply { mkdirs() }
         val safeName = info.apkName
             .replace(Regex("""[\\/:*?"<>|\s]+"""), "_")
@@ -469,15 +541,21 @@ object AppUpdater {
         downloadJob = scope.launch {
             try {
                 val request = Request.Builder()
-                    .url(info.apkUrl)
+                    .url(apkUrl)
                     .header("User-Agent", "BB-fgplayer/${BuildConfig.VERSION_NAME}")
                     .header("Accept", "application/octet-stream")
                     .build()
-                downloadClient.newCall(request).execute().use { resp ->
+                val call = downloadClient.newCall(request)
+                downloadCall = call
+                call.execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
                     val body = resp.body ?: throw IOException("响应内容为空")
+                    val declared = body.contentLength()
+                    if (declared > MAX_APK_BYTES) {
+                        throw IOException("安装包超过允许的最大体积（${MAX_APK_BYTES / 1024 / 1024} MB）")
+                    }
                     val total = when {
-                        body.contentLength() > 0L -> body.contentLength()
+                        declared > 0L -> declared
                         info.apkSize > 0L -> info.apkSize
                         else -> 0L
                     }
@@ -490,8 +568,11 @@ object AppUpdater {
                                 ensureActive()
                                 val n = input.read(buffer)
                                 if (n <= 0) break
-                                output.write(buffer, 0, n)
                                 downloaded += n
+                                if (downloaded > MAX_APK_BYTES) {
+                                    throw IOException("安装包超过允许的最大体积（${MAX_APK_BYTES / 1024 / 1024} MB）")
+                                }
+                                output.write(buffer, 0, n)
                                 val now = SystemClock.elapsedRealtime()
                                 if (now - lastEmit >= 100L) {
                                     lastEmit = now
@@ -503,17 +584,18 @@ object AppUpdater {
                     _state.value = UpdateUiState.Downloading(info, downloaded, total)
                 }
 
-                val expected = info.sha256
-                if (!expected.isNullOrBlank()) {
-                    val actual = sha256Of(part)
-                    if (!actual.equals(expected, ignoreCase = true)) {
-                        DiagLog.log("update", "SHA-256 不一致 expected=$expected actual=$actual")
-                        throw IOException("安装包 SHA-256 校验失败，请重新下载")
-                    }
-                    DiagLog.log("update", "SHA-256 校验通过: $actual")
-                } else {
-                    DiagLog.log("update", "发布附件未提供 SHA-256，跳过完整性校验")
+                val expected = info.sha256!!.trim()
+                val actual = sha256Of(part)
+                if (!actual.equals(expected, ignoreCase = true)) {
+                    DiagLog.log("update", "SHA-256 不一致 expected=$expected actual=$actual")
+                    throw IOException("安装包 SHA-256 校验失败，请重新下载")
                 }
+                DiagLog.log("update", "SHA-256 校验通过: $actual")
+                if (!hasSameSigner(app, part)) {
+                    DiagLog.log("update", "APK 签名证书与当前应用不一致，拒绝安装")
+                    throw IOException("安装包签名校验失败：与当前应用签名不一致")
+                }
+                DiagLog.log("update", "APK 签名校验通过")
 
                 if (target.exists()) target.delete()
                 if (!part.renameTo(target)) {
@@ -542,16 +624,43 @@ object AppUpdater {
                         info = info,
                     )
                 }
+            } finally {
+                downloadCall = null
             }
         }
     }
 
     fun cancelDownload() {
+        runCatching { downloadCall?.cancel() }
+        downloadCall = null
         downloadJob?.cancel()
         downloadJob = null
         if (_state.value is UpdateUiState.Downloading) {
             _state.value = UpdateUiState.Idle
         }
+    }
+
+    /** 比较下载 APK 的签名证书与当前运行应用是否一致，防止替换/降级安装。 */
+    private fun hasSameSigner(context: Context, apk: File): Boolean = runCatching {
+        val pm = context.packageManager
+        val incoming = pm.getPackageArchiveInfo(
+            apk.absolutePath,
+            PackageManager.GET_SIGNING_CERTIFICATES,
+        )
+        val current = pm.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES,
+        )
+        val incomingDigests = incoming?.signingInfo?.apkContentsSigners
+            ?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
+        val currentDigests = current.signingInfo?.apkContentsSigners
+            ?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
+        incomingDigests.isNotEmpty() && incomingDigests == currentDigests
+    }.getOrDefault(false)
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     // ---------------- 跳过 / 关闭 / 重试 / 浏览器 ----------------
@@ -587,8 +696,14 @@ object AppUpdater {
 
     fun openReleasePage(context: Context, url: String) {
         if (url.isBlank()) return
+        // [2027-01-01 优化 03] 仅允许打开 HTTPS 发布页，避免被异常数据引导到任意 scheme
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        if (!"https".equals(uri.scheme, ignoreCase = true)) {
+            DiagLog.log("update", "拒绝打开非 HTTPS 发布页: ${uri.scheme}")
+            return
+        }
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val intent = Intent(Intent.ACTION_VIEW, uri)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }.onFailure {

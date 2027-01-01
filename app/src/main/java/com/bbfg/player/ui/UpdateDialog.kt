@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bbfg.player.BuildConfig
 import com.bbfg.player.ui.theme.liquidGlassSurface
@@ -159,18 +160,18 @@ private fun AvailableUpdateDialog(
                 Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(onClick = onSkip) { Text("跳过此版本") }
-                    TextButton(onClick = onOpenBrowser) { Text("浏览器打开") }
+                    CapsuleButton(text = "跳过此版本", onClick = onSkip, fontSize = 12.sp)
+                    CapsuleButton(text = "浏览器打开", onClick = onOpenBrowser, fontSize = 12.sp)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onUpdate) { Text("立即更新") }
+            CapsuleButton(text = "立即更新", onClick = onUpdate, accent = true)
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("稍后再说") }
+            CapsuleButton(text = "稍后再说", onClick = onDismiss)
         },
     )
 }
@@ -231,7 +232,7 @@ private fun DownloadingUpdateDialog(
                 if (fraction != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "下载完成后会校验 SHA-256 并调起系统安装器",
+                        "下载完成后会校验 SHA-256 与应用签名，再调起系统安装器",
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -239,12 +240,15 @@ private fun DownloadingUpdateDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {}, enabled = false) {
-                Text(if (fraction != null) "下载中 ${(fraction * 100).toInt()}%" else "下载中…")
-            }
+            CapsuleButton(
+                text = if (fraction != null) "下载中 ${(fraction * 100).toInt()}%" else "下载中…",
+                onClick = {},
+                enabled = false,
+                accent = true,
+            )
         },
         dismissButton = {
-            TextButton(onClick = onCancel) { Text("取消下载") }
+            CapsuleButton(text = "取消下载", onClick = onCancel)
         },
     )
 }
@@ -284,10 +288,10 @@ private fun ReadyToInstallDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onInstall) { Text("立即安装") }
+            CapsuleButton(text = "立即安装", onClick = onInstall, accent = true)
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("稍后再说") }
+            CapsuleButton(text = "稍后再说", onClick = onDismiss)
         },
     )
 }
@@ -313,10 +317,14 @@ private fun UpdateErrorDialog(
         title = { Text("更新失败", fontWeight = FontWeight.Bold) },
         text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
-            TextButton(onClick = onRetry) { Text(if (hasDownloadInfo) "重新下载" else "重试") }
+            CapsuleButton(
+                text = if (hasDownloadInfo) "重新下载" else "重试",
+                onClick = onRetry,
+                accent = true,
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            CapsuleButton(text = "关闭", onClick = onDismiss)
         },
     )
 }

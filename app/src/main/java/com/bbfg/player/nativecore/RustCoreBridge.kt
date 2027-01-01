@@ -2,7 +2,8 @@ package com.bbfg.player.nativecore
 
 import com.bbfg.player.util.DiagLog
 import org.json.JSONArray
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * [2027-01-01 路线 A 第 1 期] Rust 核心库 libbbfg_core.so 的安全桥接层。
@@ -11,8 +12,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   由调用方无感回退到原有 Kotlin 实现。
  */
 object RustCoreBridge {
-    private val loadFailedLogged = AtomicBoolean(false)
-
     private val loaded: Boolean by lazy {
         runCatching {
             System.loadLibrary("bbfg_core")
@@ -47,9 +46,16 @@ object RustCoreBridge {
     @JvmStatic
     private external fun nativeParseWebDavXml(xml: String): String?
 
+    // [2027-01-01 优化 13] 每种操作各自限次记录（最多 3 次），避免一次失败后其他操作无声失败
+    private val opErrorCounts = ConcurrentHashMap<String, AtomicInteger>()
+
     private fun logNativeError(op: String, t: Throwable) {
-        if (loadFailedLogged.compareAndSet(false, true)) {
-            DiagLog.log("rust-core", "$op failed, fallback to Kotlin: ${t.javaClass.simpleName}: ${t.message}")
+        val count = opErrorCounts.computeIfAbsent(op) { AtomicInteger() }.incrementAndGet()
+        if (count <= 3) {
+            DiagLog.log(
+                "rust-core",
+                "$op failed (#$count), fallback to Kotlin: ${t.javaClass.simpleName}: ${t.message}",
+            )
         }
     }
 

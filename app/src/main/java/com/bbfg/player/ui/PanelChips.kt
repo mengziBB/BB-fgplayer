@@ -239,6 +239,58 @@ internal fun PanelValueCapsule(
 }
 
 /**
+ * [2027-01-01 优化 14] 全站通用清晰边界胶囊按钮（设置页/弹窗/列表页），
+ * 44dp 最小触控热区 + 1dp 轮廓或激活渐变，替代无边界感的裸 TextButton/OutlinedButton。
+ */
+@Composable
+internal fun CapsuleButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    accent: Boolean = false,
+    fontSize: TextUnit = 14.sp,
+    minHeight: Dp = 44.dp,
+) {
+    val palette = rememberLiquidGlassPalette()
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .heightIn(min = minHeight)
+            .liquidGlassPressScale(interaction)
+            .then(
+                if (accent) {
+                    Modifier.liquidGlassActivePill(shape = shape, palette = palette, borderWidth = 1.dp)
+                } else {
+                    Modifier.liquidGlassSurface(shape = shape, palette = palette, borderWidth = 1.dp)
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = when {
+                !enabled -> palette.chipText.copy(alpha = 0.4f)
+                accent -> palette.onActive
+                else -> palette.chipText
+            },
+            fontWeight = FontWeight.Medium,
+            fontSize = fontSize,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
  * [2026-12-29] 播放器操作按钮 Chip 的液态玻璃版本；保留既有调用签名。
  * 触控热区保证 ≥44dp；普通选中使用中性单色，`accentSelected` 时才使用着色主操作胶囊。
  */

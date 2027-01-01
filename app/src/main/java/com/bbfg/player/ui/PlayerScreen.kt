@@ -1,5 +1,6 @@
 package com.bbfg.player.ui
 
+import android.Manifest
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
@@ -7,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -166,8 +168,11 @@ import com.bbfg.player.webdav.LocalRepository
 import com.bbfg.player.webdav.WebDavRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -403,7 +408,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val path = resolveExternalMediaPath(context, uri)
+                val path = resolveExternalMediaPath(context, uri, maxBytes = 32L * 1024 * 1024)
                 if (path == null) {
                     showHint("无法读取所选字幕文件")
                 } else {
@@ -418,7 +423,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val path = resolveExternalMediaPath(context, uri)
+                val path = resolveExternalMediaPath(context, uri, maxBytes = 2L * 1024 * 1024 * 1024)
                 if (path == null) {
                     showHint("无法读取所选音轨文件")
                 } else {
@@ -426,6 +431,27 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                     showHint(if (ok) "已加载外部音轨" else "加载音轨失败")
                 }
             }
+        }
+    }
+    // [2027-01-01 优化 08] Android 9 (API 28) 写入相册需要运行时 WRITE_EXTERNAL_STORAGE 权限
+    val screenshotPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            MpvController.screenshot(context) { showHint(it) }
+        } else {
+            showHint("未授予存储权限，无法保存截图")
+        }
+    }
+    fun takeScreenshot() {
+        if (
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            screenshotPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            MpvController.screenshot(context) { showHint(it) }
         }
     }
 
@@ -744,35 +770,50 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 sourceKey = req.sourceKey,
             ),
         )
-        var lastWriteAt = 0L
+        var lastWriteAt = SystemClock.elapsedRealtime()
         var lastPosition = 0.0
         var lastDuration = 0.0
         var lastEof = false
+        var wasPaused = true
         try {
             while (true) {
                 delay(5_000)
                 val s = MpvController.state.value
                 lastPosition = MpvController.currentPositionSec()
                 lastDuration = s.duration
-                lastEof = s.eof
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastWriteAt >= 30_000L || s.paused || s.eof) {
+                val pauseEdge = s.paused && !wasPaused
+                val eofEdge = s.eof && !lastEof
+                lastEof = s.eof
+                // [2027-01-01 优化 06] 仅 30s 周期 / 暂停切换沿 / EOF 时写入，暂停期间不再每 5s 重写整份历史 JSON
+                if (now - lastWriteAt >= 30_000L || pauseEdge || eofEdge) {
                     if (lastPosition > 0.0 || lastDuration > 0.0) {
                         lastWriteAt = now
-                        settings.updateHistoryPosition(
-                            url,
-                            historyPosition(lastPosition, lastDuration, s.eof),
-                            lastDuration,
-                        )
+                        val snapshotPosition = lastPosition
+                        val snapshotDuration = lastDuration
+                        val snapshotEof = lastEof
+                        withContext(Dispatchers.IO) {
+                            settings.updateHistoryPosition(
+                                url,
+                                historyPosition(snapshotPosition, snapshotDuration, snapshotEof),
+                                snapshotDuration,
+                            )
+                        }
                     }
                 }
+                wasPaused = s.paused
             }
         } finally {
-            settings.updateHistoryPosition(
-                url,
-                historyPosition(lastPosition, lastDuration, lastEof),
-                lastDuration,
-            )
+            val snapshotPosition = lastPosition
+            val snapshotDuration = lastDuration
+            val snapshotEof = lastEof
+            withContext(NonCancellable + Dispatchers.IO) {
+                settings.updateHistoryPosition(
+                    url,
+                    historyPosition(snapshotPosition, snapshotDuration, snapshotEof),
+                    snapshotDuration,
+                )
+            }
         }
     }
 
@@ -829,11 +870,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         showHint("已跳过片头 ${formatTime(skipIntroSec.toDouble())}")
     }
 
-    // [2026-12-28] 片尾自动跳过：到达触发点仅触发一次；尊重「播完本集」定时关闭
+    // [2027-01-01 优化 04] 片尾自动跳过：订阅内部高精度进度流等待阈值，不再依赖被节流的 state.position
     LaunchedEffect(
         activeRequest.url,
         state.ready,
-        state.position,
         state.duration,
         skipOutroEnabled,
         skipOutroSec,
@@ -846,7 +886,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         val duration = state.duration
         if (!duration.isFinite() || duration <= skipOutroSec + 10.0) return@LaunchedEffect
         val threshold = duration - skipOutroSec
-        if (MpvController.currentPositionSec() < threshold - 0.15) return@LaunchedEffect
+        if (MpvController.currentPositionSec() < threshold - 0.15) {
+            MpvController.precisePositionFlow.first { it >= threshold - 0.15 }
+        }
+        if (outroSkipHandled) return@LaunchedEffect
         outroSkipHandled = true
         // 定时关闭「播完本集」优先：不切下一集，让本集自然结束并由 EOF 逻辑暂停
         if (sleepTimerMode == "eof") return@LaunchedEffect
@@ -1413,7 +1456,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 onAudio = { MpvController.setAudio(it); poke() },
                 onFgChange = updateFg,
                 onMpvNativeChange = { setNativeInterpolation(it) },
-                onScreenshot = { MpvController.screenshot(context) { showHint(it) } },
+                onScreenshot = { takeScreenshot() },
                 onRotate = {
                     val next = nextOrientation90(context, manualOrientation)
                     manualOrientation = next
@@ -3279,11 +3322,16 @@ private fun AudioSheet(
     }
 }
 
-// [T08] content:// 优先复制到 cacheDir 临时文件，返回可供 mpv 读取的本地路径
-private suspend fun resolveExternalMediaPath(context: Context, uri: Uri): String? {
+// [T08][2027-01-01 优化 11] content:// 复制到 cacheDir 临时文件：限制大小、可取消，并清理 24h 前旧缓存
+private suspend fun resolveExternalMediaPath(
+    context: Context,
+    uri: Uri,
+    maxBytes: Long,
+): String? {
     if (uri.scheme == "file") return uri.path
     return withContext(Dispatchers.IO) {
-        runCatching {
+        val outHolder = arrayOfNulls<File>(1)
+        try {
             val resolver = context.contentResolver
             runCatching {
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -3301,13 +3349,34 @@ private suspend fun resolveExternalMediaPath(context: Context, uri: Uri): String
             val safe = display.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(80)
                 .ifBlank { "external_media" }
             val dir = File(context.cacheDir, "external_media").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            runCatching {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.lastModified() < cutoff) f.delete()
+                }
+            }
             val out = File(dir, "${System.currentTimeMillis()}_$safe")
-            val input = resolver.openInputStream(uri) ?: return@runCatching null
+            outHolder[0] = out
+            val input = resolver.openInputStream(uri) ?: return@withContext null
+            var total = 0L
             input.use { src ->
-                out.outputStream().use { dst -> src.copyTo(dst) }
+                out.outputStream().use { dst ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        ensureActive()
+                        val n = src.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) error("文件超过大小上限")
+                        dst.write(buf, 0, n)
+                    }
+                }
             }
             out.absolutePath
-        }.getOrNull()
+        } catch (t: Throwable) {
+            runCatching { outHolder[0]?.delete() }
+            null
+        }
     }
 }
 

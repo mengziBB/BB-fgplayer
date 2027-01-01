@@ -3,6 +3,7 @@ package com.bbfg.player.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.bbfg.player.util.DiagLog
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -36,9 +37,10 @@ object Crypto {
         return gen.generateKey()
     }
 
+    /** 加密失败抛出异常，由调用方提示用户，避免静默保存空密码。 */
     fun encrypt(plain: String): String {
         if (plain.isEmpty()) return ""
-        return try {
+        try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key())
             val iv = cipher.iv
@@ -46,9 +48,10 @@ object Crypto {
             val out = ByteArray(iv.size + ct.size)
             System.arraycopy(iv, 0, out, 0, iv.size)
             System.arraycopy(ct, 0, out, iv.size, ct.size)
-            Base64.encodeToString(out, Base64.NO_WRAP)
+            return Base64.encodeToString(out, Base64.NO_WRAP)
         } catch (t: Throwable) {
-            ""
+            DiagLog.log("crypto", "WebDAV 密码加密失败: ${t.javaClass.simpleName}: ${t.message}")
+            throw IllegalStateException("凭据加密失败，请重试或在系统设置中检查密钥库", t)
         }
     }
 
@@ -63,6 +66,7 @@ object Crypto {
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv))
             String(cipher.doFinal(ct), Charsets.UTF_8)
         } catch (t: Throwable) {
+            DiagLog.log("crypto", "WebDAV 密码解密失败: ${t.javaClass.simpleName}: ${t.message}")
             ""
         }
     }

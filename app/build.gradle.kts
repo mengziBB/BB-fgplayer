@@ -31,8 +31,8 @@ android {
         applicationId = "com.bbfg.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.2.9"
+        versionCode = 21
+        versionName = "1.3.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -61,15 +61,23 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
-            // [2027-01-01 P1-2] 开启 R8 混淆 + 资源裁剪，JNI/反射入口由 proguard-rules.pro 明确 keep
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // [2027-01-01 修复启动闪退] R8 混淆/资源裁剪默认关闭以保证 release 可启动；
+            // 验证充分后可传 -Pbbfg.enableR8=true 重新启用（规则保留在 proguard-rules.pro）。
+            val enableR8 = providers.gradleProperty("bbfg.enableR8")
+                .map { it.equals("true", ignoreCase = true) }
+                .getOrElse(false)
+            isMinifyEnabled = enableR8
+            isShrinkResources = enableR8
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (signingConfigs.getByName("release").storeFile?.exists() == true) {
-                signingConfig = signingConfigs.getByName("release")
+            // [2027-01-01 优化 01] 无独立 release 签名时使用与旧版一致的 debug 证书签名 Release，
+            // 保证可覆盖安装且真正享受 R8/资源裁剪（与 Debug 包同一证书，便于无缝升级）。
+            signingConfig = if (signingConfigs.getByName("release").storeFile?.exists() == true) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
         }
     }
@@ -78,12 +86,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
     packaging {
         resources {
@@ -98,6 +106,12 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -121,4 +135,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     implementation("dev.jdtech.mpv:libmpv:1.1.0")
+
+    // [2027-01-01 优化 15] JVM 单元测试
+    testImplementation("junit:junit:4.13.2")
 }

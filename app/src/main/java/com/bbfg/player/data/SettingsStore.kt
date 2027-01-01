@@ -19,6 +19,10 @@ class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("lsfg_prefs", Context.MODE_PRIVATE)
 
+    // [2027-01-01 优化 06] 历史/播放列表内存缓存：避免每次读取都全量解析 JSON，写入后同步更新缓存
+    private var historyCache: List<HistoryEntry>? = null
+    private var playlistsCache: List<Playlist>? = null
+
     // ---------------- WebDAV connections ----------------
     fun connections(): List<WebDavConnection> {
         val raw = prefs.getString(KEY_CONNECTIONS, null) ?: return emptyList()
@@ -307,9 +311,15 @@ class SettingsStore(context: Context) {
     }
 
     // ---------------- Playback history ----------------
+    @Synchronized
     fun history(): List<HistoryEntry> {
-        val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
-        return runCatching {
+        historyCache?.let { return it }
+        val raw = prefs.getString(KEY_HISTORY, null)
+        if (raw.isNullOrBlank()) {
+            historyCache = emptyList()
+            return emptyList()
+        }
+        val parsed = runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -325,11 +335,16 @@ class SettingsStore(context: Context) {
                 )
             }.sortedByDescending { it.updatedAt }
         }.getOrDefault(emptyList())
+        historyCache = parsed
+        return parsed
     }
 
+    @Synchronized
     private fun saveHistory(list: List<HistoryEntry>) {
+        val limited = list.take(120)
+        historyCache = limited
         val arr = JSONArray()
-        list.take(120).forEach { e ->
+        limited.forEach { e ->
             arr.put(
                 JSONObject().apply {
                     put("title", e.title)
@@ -344,6 +359,7 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
     }
 
+    @Synchronized
     fun recordHistory(entry: HistoryEntry) {
         val list = history()
         val existing = list.firstOrNull { it.url == entry.url }
@@ -357,6 +373,7 @@ class SettingsStore(context: Context) {
         saveHistory(updated)
     }
 
+    @Synchronized
     fun updateHistoryPosition(url: String, position: Double, duration: Double) {
         val list = history()
         val idx = list.indexOfFirst { it.url == url }
@@ -370,11 +387,14 @@ class SettingsStore(context: Context) {
         saveHistory(updated)
     }
 
+    @Synchronized
     fun removeHistory(url: String) {
         saveHistory(history().filterNot { it.url == url })
     }
 
+    @Synchronized
     fun clearHistory() {
+        historyCache = emptyList()
         prefs.edit().remove(KEY_HISTORY).apply()
     }
 
@@ -490,7 +510,9 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_PLAYBACK_MODE, mode.name).apply()
     }
 
+    @Synchronized
     fun playlists(): List<Playlist> {
+        playlistsCache?.let { return it }
         val raw = prefs.getString(KEY_PLAYLISTS, null)
         val parsed = if (raw.isNullOrBlank()) {
             emptyList()
@@ -520,13 +542,18 @@ class SettingsStore(context: Context) {
                 }
             }.getOrDefault(emptyList())
         }
-        if (parsed.isNotEmpty()) return parsed
+        if (parsed.isNotEmpty()) {
+            playlistsCache = parsed
+            return parsed
+        }
         val fallback = Playlist(id = DEFAULT_PLAYLIST_ID, name = DEFAULT_PLAYLIST_NAME)
         savePlaylists(listOf(fallback))
         return listOf(fallback)
     }
 
+    @Synchronized
     fun savePlaylists(list: List<Playlist>) {
+        playlistsCache = list
         val arr = JSONArray()
         list.forEach { p ->
             val itemsArr = JSONArray()
@@ -612,12 +639,19 @@ class SettingsStore(context: Context) {
         savePlaylists(list)
     }
 
-    fun removeFromPlaylist(playlistId: String, url: String) {
+    fun removeFromPlaylist(playlistId: String, url: String) =
+        removeFromPlaylist(playlistId, listOf(url))
+
+    /** [2027-01-01 优化 06] 批量移除只做一次加载/序列化/写入，避免 N 项触发 N 次全量 JSON 写出。 */
+    @Synchronized
+    fun removeFromPlaylist(playlistId: String, urls: Collection<String>) {
+        if (urls.isEmpty()) return
+        val removeSet = urls.toSet()
         savePlaylists(
             playlists().map { p ->
                 if (p.id == playlistId) {
                     p.copy(
-                        items = p.items.filterNot { it.url == url },
+                        items = p.items.filterNot { it.url in removeSet },
                         updatedAt = System.currentTimeMillis(),
                     )
                 } else {

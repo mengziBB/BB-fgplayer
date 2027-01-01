@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- [PATCH-05] 自动扫描整机视频媒体所需权限 -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- [2027-01-01 优化 08] Android 14+ 部分媒体访问授权（用户仅选择部分视频时仍可扫描） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
@@ -16,6 +18,7 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
+    <!-- [2027-01-01 优化 08] 兼容用户自建 HTTP WebDAV；界面在填写 http:// 地址时给出明文风险提示 -->
     <application
         android:name=".LsfgApp"
         android:allowBackup="false"
