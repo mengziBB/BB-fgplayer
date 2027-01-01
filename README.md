@@ -6,7 +6,7 @@
 
 本地视频 · 网络存储 · 播放列表 · 高帧率流畅观看 · 手机 / 平板自适应
 
-**当前版本：v1.2.8** · 支持 Android 9 及以上 · arm64-v8a
+**当前版本：v1.2.9** · 支持 Android 9 及以上 · arm64-v8a
 
 [⬇️ 下载最新版本](https://github.com/mengziBB/BB-fgplayer/releases/latest) &nbsp;·&nbsp; [📄 查看全部更新](https://github.com/mengziBB/BB-fgplayer/releases)
 
@@ -91,12 +91,13 @@
 
 前往 **[Releases](https://github.com/mengziBB/BB-fgplayer/releases/latest)** 下载最新安装包。
 
-- **当前最新**：v1.2.8（`versionCode 19`）
+- **当前最新**：v1.2.9（`versionCode 20`）
 - **系统要求**：Android 9 及以上，arm64-v8a 设备
 - **安装说明**：使用统一的测试证书签名，旧版本用户可直接覆盖安装；仅用于自用与测试，不用于应用商店分发。正式分发请使用自己的签名密钥重新构建。
 
 ## 🆕 最近更新
 
+- **v1.2.9**：引入 Rust 核心库（mpv 命令解析 / WebDAV XML / 格式化与自然排序，Kotlin 安全桥接与自动回退）；全量优化 UI 界面（面板近乎不透明、整行大胶囊、全元素清晰边界）；完成 GPU usage、进度流节流、惰性日志与 Release 混淆裁剪等性能体积优化。
 - **v1.2.8**：界面风格微调 —— 更鲜亮的云雾渐变背景、清晰圆润的毛玻璃轮廓与胶囊按钮，底部快捷栏与搜索栏更易点击。
 - **v1.2.7**：防误触锁屏与中央播放按钮更清晰；播放/上一集/下一集按钮放大，并优化小屏适配。
 - **v1.2.6**：全新全站界面，支持深浅色与动态色彩，顶部实时信息胶囊更易读。
