@@ -1749,7 +1749,7 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 }
 
-// [T06] 播放队列面板：黑底白字（由 PlayerSidePanel 提供），高亮当前项，点击切集，X 移除单项
+// [T06] 播放队列面板：每项使用清晰胶囊边框，高亮当前项，点击切集，X 移除单项
 @Composable
 private fun PlaylistSheet(
     entries: List<MediaEntry>,
@@ -1763,38 +1763,35 @@ private fun PlaylistSheet(
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         if (entries.isEmpty()) {
-            Text("当前没有播放队列", color = Color(0xFFD0D8D8))
+            PanelValueCapsule("当前没有播放队列")
         } else {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 entries.forEachIndexed { index, entry ->
                     val active = entry.url == currentUrl
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPick(entry) }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${index + 1}. ${entry.name}",
-                            color = if (active) Color(0xFF9CF1F0) else Color.White,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-                        )
-                        IconButton(onClick = { onRemove(entry) }) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = "从队列移除",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+                    PanelWideCapsule(
+                        text = "${index + 1}. ${entry.name}",
+                        onClick = { onPick(entry) },
+                        modifier = Modifier.fillMaxWidth(),
+                        selected = active,
+                        minHeight = 56.dp,
+                        fontSize = 14.sp,
+                        centerText = false,
+                        trailing = {
+                            IconButton(onClick = { onRemove(entry) }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "从队列移除",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -1806,11 +1803,14 @@ private fun PlaylistSheet(
 private fun ChaptersSheet(state: PlayerState, onPick: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Text("章节", style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         if (state.chapters.isEmpty()) {
-            Text("当前视频没有章节信息", color = Color(0xFFD0D8D8))
+            PanelValueCapsule("当前视频没有章节信息")
         } else {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 state.chapters.forEach { ch ->
                     TrackRow(
                         "${ch.title}  ${formatTime(ch.timeSec)}",
@@ -2853,14 +2853,22 @@ private fun PlayerSidePanel(onDismiss: () -> Unit, content: @Composable () -> Un
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.24f))
+                .background(Color.Black.copy(alpha = 0.46f))
                 .clickable(onClick = onDismiss),
         )
-        // [2026-12-30] 侧边面板为文字密集区域：使用 Regular 烟熏玻璃（约 0.78 → 0.84），
-        // 24dp 圆角 + 0.75dp 顶部高光细边；强制 dark/player 令牌，白色模式下也不会变亮白。
-        val playerPalette = rememberLiquidGlassPalette(
+        // [2027-01-01] 侧边面板（速度/字幕/音轨/更多/播放列表等）提高至接近不透明，
+        // 避免下方视频内容干扰阅读；保留 24dp 圆角与清晰 1dp 高光边。
+        val basePlayerPalette = rememberLiquidGlassPalette(
             player = true,
             playerVariant = PlayerGlassVariant.Regular,
+        )
+        val playerPalette = basePlayerPalette.copy(
+            glassTop = Color(0xFF1B2437).copy(alpha = 0.97f),
+            glassBottom = Color(0xFF0F1522).copy(alpha = 0.98f),
+            borderTop = Color.White,
+            borderTopAlpha = 0.34f,
+            borderBottom = Color.White.copy(alpha = 0.10f),
+            shadowColor = Color.Black.copy(alpha = 0.58f),
         )
         val panelScheme = darkColorScheme(
             primary = playerPalette.activeBase,
@@ -2912,16 +2920,22 @@ private fun SpeedSheet(current: Double, onPick: (Double) -> Unit) {
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
     ) {
         Text("播放速度", style = MaterialTheme.typography.titleMedium, color = Color.White)
-        Spacer(Modifier.height(8.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Spacer(Modifier.height(10.dp))
+        // [2027-01-01] 每个速度选项单独占一整行大胶囊，面板更饱满、更易点击
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             speeds.forEach { s ->
-                PanelFilterChip(
-                    selected = kotlin.math.abs(current - s) < 0.01,
-                    onClick = { onPick(s) },
+                val selected = kotlin.math.abs(current - s) < 0.01
+                PanelWideCapsule(
                     text = "${"%.2g".format(s)}×",
+                    onClick = { onPick(s) },
+                    modifier = Modifier.fillMaxWidth(),
+                    selected = selected,
+                    accentSelected = selected,
+                    minHeight = 56.dp,
+                    fontSize = 16.sp,
                 )
             }
         }
@@ -3029,12 +3043,14 @@ private fun PlaybackModeSheet(
                     PlaybackMode.SEQUENTIAL -> "按顺序播放，播完停止"
                     PlaybackMode.LIST_LOOP -> "列表播完后从头循环"
                 }
-                PanelFilterChip(
-                    selected = mode == current,
-                    onClick = { onPick(mode) },
+                val selectedMode = mode == current
+                PanelWideCapsule(
                     text = "${mode.label} · $description",
+                    onClick = { onPick(mode) },
                     modifier = Modifier.fillMaxWidth(),
-                    height = PanelToolbarChipHeight,
+                    selected = selectedMode,
+                    accentSelected = selectedMode,
+                    minHeight = 56.dp,
                     fontSize = PanelToolbarChipFontSize,
                 )
             }
@@ -3056,57 +3072,92 @@ private fun SubtitleSheet(
     onSecondaryPick: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "字幕",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                modifier = Modifier.weight(1f),
-            )
-            // [T08] 加载本地外挂字幕
-            TextButton(onClick = onLoadLocalSubtitle) { Text("加载本地字幕", color = Color.White) }
-        }
+        Text(
+            "字幕",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+        )
+        Spacer(Modifier.height(10.dp))
+
+        // 延迟
+        Text("延迟", style = MaterialTheme.typography.labelLarge, color = Color.White)
         Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("延迟", modifier = Modifier.weight(1f), color = Color.White)
-            TextButton(onClick = { onDelayChange(-0.5) }) { Text("-0.5s", color = Color.White) }
-            Text(
-                "%+.1fs".format(state.subDelay),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFD0D8D8),
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PanelFilterChip(
+                selected = false,
+                onClick = { onDelayChange(-0.5) },
+                text = "-0.5s",
             )
-            TextButton(onClick = { onDelayChange(0.5) }) { Text("+0.5s", color = Color.White) }
-            TextButton(onClick = { onDelayChange(-state.subDelay) }) { Text("归零", color = Color.White) }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("字号", modifier = Modifier.weight(1f), color = Color.White)
-            TextButton(onClick = { onFontSizeChange(-4.0) }) { Text("A-", color = Color.White) }
-            Text(
-                state.subFontSize.roundToInt().toString(),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFD0D8D8),
+            PanelValueCapsule("%+.1fs".format(state.subDelay), bold = true)
+            PanelFilterChip(
+                selected = false,
+                onClick = { onDelayChange(0.5) },
+                text = "+0.5s",
             )
-            TextButton(onClick = { onFontSizeChange(4.0) }) { Text("A+", color = Color.White) }
-        }
-        // [T08] 字幕位置：上移 -5 / 下移 +5 / 重置 100（持久化）
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("位置", modifier = Modifier.weight(1f), color = Color.White)
-            TextButton(onClick = { onSubPosChange(-5) }) { Text("上移", color = Color.White) }
-            Text(
-                state.subPos.toString(),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFD0D8D8),
+            PanelFilterChip(
+                selected = false,
+                onClick = { onDelayChange(-state.subDelay) },
+                text = "归零",
             )
-            TextButton(onClick = { onSubPosChange(5) }) { Text("下移", color = Color.White) }
-            TextButton(onClick = onSubPosReset) { Text("重置", color = Color.White) }
         }
+        Spacer(Modifier.height(10.dp))
+
+        // 字号
+        Text("字号", style = MaterialTheme.typography.labelLarge, color = Color.White)
         Spacer(Modifier.height(4.dp))
-        // [T08] 字幕编码
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PanelFilterChip(
+                selected = false,
+                onClick = { onFontSizeChange(-4.0) },
+                text = "A-",
+            )
+            PanelValueCapsule(state.subFontSize.roundToInt().toString(), bold = true)
+            PanelFilterChip(
+                selected = false,
+                onClick = { onFontSizeChange(4.0) },
+                text = "A+",
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // 字幕位置：上移 -5 / 下移 +5 / 重置 100（持久化）
+        Text("位置", style = MaterialTheme.typography.labelLarge, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PanelFilterChip(
+                selected = false,
+                onClick = { onSubPosChange(-5) },
+                text = "上移",
+            )
+            PanelValueCapsule(state.subPos.toString(), bold = true)
+            PanelFilterChip(
+                selected = false,
+                onClick = { onSubPosChange(5) },
+                text = "下移",
+            )
+            PanelFilterChip(
+                selected = false,
+                onClick = onSubPosReset,
+                text = "重置",
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // 字幕编码
         Text("字幕编码", style = MaterialTheme.typography.labelLarge, color = Color.White)
         Spacer(Modifier.height(4.dp))
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             listOf(
                 "auto" to "自动",
@@ -3122,32 +3173,68 @@ private fun SubtitleSheet(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        TrackRow("关闭字幕", state.activeSubId == "no") { onPick("no") }
-        state.subtitles.forEach { t ->
-            TrackRow(
-                buildString {
-                    append(t.title)
-                    if (t.lang.isNotBlank()) append(" [${t.lang}]")
-                    if (t.external) append(" · 外挂")
-                },
-                state.activeSubId == t.id,
-            ) { onPick(t.id) }
+        Spacer(Modifier.height(12.dp))
+
+        // 字幕轨道（全部为清晰胶囊）
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.subtitles.isEmpty()) {
+                PanelValueCapsule("未发现字幕轨道")
+            }
+            state.subtitles.forEach { t ->
+                TrackRow(
+                    buildString {
+                        append(t.title)
+                        if (t.lang.isNotBlank()) append(" [${t.lang}]")
+                        if (t.external) append(" · 外挂")
+                    },
+                    state.activeSubId == t.id,
+                ) { onPick(t.id) }
+            }
         }
-        // [T08] 次字幕
-        Spacer(Modifier.height(8.dp))
+
+        // 次字幕
+        Spacer(Modifier.height(12.dp))
         Text("次字幕", style = MaterialTheme.typography.labelLarge, color = Color.White)
-        TrackRow("无", state.secondarySubId == "no") { onSecondaryPick("no") }
-        state.subtitles.forEach { t ->
-            TrackRow(
-                buildString {
-                    append("次字幕：${t.title}")
-                    if (t.lang.isNotBlank()) append(" [${t.lang}]")
-                    if (t.external) append(" · 外挂")
-                },
-                state.secondarySubId == t.id,
-            ) { onSecondaryPick(t.id) }
+        Spacer(Modifier.height(4.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TrackRow("无", state.secondarySubId == "no") { onSecondaryPick("no") }
+            state.subtitles.forEach { t ->
+                TrackRow(
+                    buildString {
+                        append("次字幕：${t.title}")
+                        if (t.lang.isNotBlank()) append(" [${t.lang}]")
+                        if (t.external) append(" · 外挂")
+                    },
+                    state.secondarySubId == t.id,
+                ) { onSecondaryPick(t.id) }
+            }
         }
+
+        // [2027-01-01] 底部并排放置「关闭字幕」与「加载本地字幕」两个大胶囊按钮
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PanelWideCapsule(
+                text = "关闭字幕",
+                onClick = { onPick("no") },
+                modifier = Modifier.weight(1f),
+                selected = state.activeSubId == "no",
+                minHeight = 58.dp,
+                fontSize = 15.sp,
+            )
+            PanelWideCapsule(
+                text = "加载本地字幕",
+                onClick = onLoadLocalSubtitle,
+                modifier = Modifier.weight(1f),
+                accentSelected = true,
+                minHeight = 58.dp,
+                fontSize = 15.sp,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -3158,27 +3245,37 @@ private fun AudioSheet(
     onLoadExternalAudio: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "音轨",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                modifier = Modifier.weight(1f),
-            )
-            // [T08] 加载外部音轨
-            TextButton(onClick = onLoadExternalAudio) { Text("加载外部音轨", color = Color.White) }
+        Text(
+            "音轨",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+        )
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.audios.isEmpty()) {
+                PanelValueCapsule("没有可切换的音轨")
+            }
+            state.audios.forEach { t ->
+                TrackRow(
+                    buildString {
+                        append(t.title)
+                        if (t.lang.isNotBlank()) append(" [${t.lang}]")
+                    },
+                    state.activeAudioId == t.id,
+                ) { onPick(t.id) }
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        state.audios.forEach { t ->
-            TrackRow(
-                buildString {
-                    append(t.title)
-                    if (t.lang.isNotBlank()) append(" [${t.lang}]")
-                },
-                state.activeAudioId == t.id,
-            ) { onPick(t.id) }
-        }
-        if (state.audios.isEmpty()) Text("没有可切换的音轨", color = Color(0xFFD0D8D8))
+        // [2027-01-01] 加载音轨移至底部并放大为显眼胶囊
+        Spacer(Modifier.height(14.dp))
+        PanelWideCapsule(
+            text = "加载音轨",
+            onClick = onLoadExternalAudio,
+            modifier = Modifier.fillMaxWidth(),
+            accentSelected = true,
+            minHeight = 58.dp,
+            fontSize = 15.sp,
+        )
+        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -3216,13 +3313,17 @@ private suspend fun resolveExternalMediaPath(context: Context, uri: Uri): String
 
 @Composable
 private fun TrackRow(label: String, active: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text(
-            label,
-            color = if (active) Color(0xFF9CF1F0) else Color.White,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    // [2027-01-01] 轨道/章节项统一为大号胶囊边框，边界清晰且触控热区充足
+    PanelWideCapsule(
+        text = label,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        selected = active,
+        accentSelected = active,
+        minHeight = 54.dp,
+        fontSize = 14.sp,
+        centerText = false,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -3531,7 +3632,8 @@ private fun MoreSheet(
         }
         Spacer(Modifier.height(10.dp))
         val context = LocalContext.current
-        TextButton(
+        PanelWideCapsule(
+            text = "导出 / 分享运行日志",
             onClick = {
                 val report = com.bbfg.player.util.DiagLog.exportShareReport(context)
                 val intent = Intent(Intent.ACTION_SEND).apply {
@@ -3543,9 +3645,10 @@ private fun MoreSheet(
                     Intent.createChooser(intent, "分享运行日志"),
                 )
             },
-        ) {
-            Text("导出 / 分享运行日志", color = Color.White)
-        }
+            modifier = Modifier.fillMaxWidth(),
+            minHeight = 54.dp,
+            fontSize = 15.sp,
+        )
 
         // [2026-12-28 P1] 只读「播放信息」整体移至面板最底部
         Spacer(Modifier.height(18.dp))

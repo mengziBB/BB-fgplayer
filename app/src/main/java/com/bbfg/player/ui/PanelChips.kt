@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -118,6 +121,120 @@ internal fun PanelFilterChip(
                 maxLines = 1,
             )
         }
+    }
+}
+
+/**
+ * [2027-01-01] 侧边面板整行胶囊按钮：全宽、清晰 1dp 胶囊边框、≥56dp 大触控热区，
+ * 用于速度/轨道/字幕与音轨的底部大按钮等。
+ */
+@Composable
+internal fun PanelWideCapsule(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    accentSelected: Boolean = false,
+    enabled: Boolean = true,
+    minHeight: Dp = 56.dp,
+    fontSize: TextUnit = 15.sp,
+    centerText: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val palette = rememberLiquidGlassPalette(
+        player = true,
+        playerVariant = PlayerGlassVariant.Clear,
+    )
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .liquidGlassPressScale(interaction)
+            .then(
+                when {
+                    selected && accentSelected -> Modifier.liquidGlassActivePill(
+                        shape = shape,
+                        palette = palette,
+                    )
+                    selected -> Modifier.liquidGlassSelectedNeutral(
+                        shape = shape,
+                        palette = palette,
+                    )
+                    else -> Modifier.liquidGlassSurface(
+                        shape = shape,
+                        palette = palette,
+                        borderWidth = 1.dp,
+                    )
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = text,
+            color = when {
+                !enabled -> palette.chipText.copy(alpha = 0.4f)
+                selected && accentSelected -> palette.onActive
+                selected -> palette.textPrimary
+                else -> Color.White
+            },
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontSize = fontSize,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = if (centerText) TextAlign.Center else TextAlign.Start,
+            modifier = Modifier.weight(1f),
+        )
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+    }
+}
+
+/** [2027-01-01] 侧边面板不可点击数值/标签胶囊，与按钮保持同一套清晰边界。 */
+@Composable
+internal fun PanelValueCapsule(
+    text: String,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 13.sp,
+    bold: Boolean = false,
+) {
+    val palette = rememberLiquidGlassPalette(
+        player = true,
+        playerVariant = PlayerGlassVariant.Clear,
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(50),
+                palette = palette,
+                borderWidth = 1.dp,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+            fontSize = fontSize,
+            maxLines = 1,
+        )
     }
 }
 
