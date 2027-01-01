@@ -29,6 +29,6 @@
 -keep class kotlinx.coroutines.android.** { *; }
 
 # ---- Jetpack Compose ----
+# [2027-01-01 R8 修复] 不整体 keep Compose 成员，避免阻碍 R8 处理接口默认方法导致
+# IncompatibleClassChangeError: Conflicting default method implementations；使用 Compose 自带 consumer 规则。
 -dontwarn androidx.compose.**
--keepclassmembers class androidx.compose.runtime.** { *; }
--keepclassmembers class androidx.compose.ui.** { *; }

@@ -6,7 +6,7 @@
 
 本地视频 · 网络存储 · 播放列表 · 高帧率流畅观看 · 手机 / 平板自适应
 
-**当前版本：v1.3.0** · 支持 Android 9 及以上 · arm64-v8a
+**当前版本：v1.3.1** · 支持 Android 9 及以上 · arm64-v8a
 
 [⬇️ 下载最新版本](https://github.com/mengziBB/BB-fgplayer/releases/latest) &nbsp;·&nbsp; [📄 查看全部更新](https://github.com/mengziBB/BB-fgplayer/releases)
 
@@ -92,12 +92,13 @@
 
 前往 **[Releases](https://github.com/mengziBB/BB-fgplayer/releases/latest)** 下载最新安装包。
 
-- **当前最新**：v1.3.0（`versionCode 21`）
+- **当前最新**：v1.3.1（`versionCode 24`）
 - **系统要求**：Android 9 及以上，arm64-v8a 设备
 - **安装说明**：使用统一的测试证书签名，旧版本用户可直接覆盖安装；仅用于自用与测试，不用于应用商店分发。正式分发请使用自己的签名密钥重新构建。
 
 ## 🆕 最近更新
 
+- **v1.3.1**：修复 R8 构建启动闪退（移除误加的 Compose 全量 keep，恢复正常 R8 混淆+资源裁剪，APK 从约 56MB 降至约 18MB）；已打包 Rust 核心库 `libbbfg_core.so`；保留媒体库「返回」按钮与全项目优化。
 - **v1.3.0**：已打包 Rust 核心库 `libbbfg_core.so`（NDK r27c 实际编译）；媒体库子目录新增「返回」胶囊按钮；全项目性能与稳定性优化（进度状态拆分、异步日志、主线程减负、更新校验、WebDAV/媒体库优化、全站胶囊边界统一）。
 - **v1.2.9**：引入 Rust 核心库桥接（mpv 命令解析 / WebDAV XML / 格式化与自然排序，Kotlin 安全桥接与自动回退）；全量优化 UI 界面（面板近乎不透明、整行大胶囊、全元素清晰边界）；完成 GPU usage、进度流节流、惰性日志等性能优化。
 - **v1.2.8**：界面风格微调 —— 更鲜亮的云雾渐变背景、清晰圆润的毛玻璃轮廓与胶囊按钮，底部快捷栏与搜索栏更易点击。

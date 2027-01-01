@@ -31,8 +31,8 @@ android {
         applicationId = "com.bbfg.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.3.0"
+        versionCode = 24
+        versionName = "1.3.1"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -61,11 +61,11 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
-            // [2027-01-01 修复启动闪退] R8 混淆/资源裁剪默认关闭以保证 release 可启动；
-            // 验证充分后可传 -Pbbfg.enableR8=true 重新启用（规则保留在 proguard-rules.pro）。
+            // [2027-01-01 R8 闪退已修复] 移除误加的 Compose 全量 keep 后，R8 混淆+资源裁剪默认开启；
+            // 如需禁用可传 -Pbbfg.enableR8=false。
             val enableR8 = providers.gradleProperty("bbfg.enableR8")
                 .map { it.equals("true", ignoreCase = true) }
-                .getOrElse(false)
+                .getOrElse(true)
             isMinifyEnabled = enableR8
             isShrinkResources = enableR8
             proguardFiles(
