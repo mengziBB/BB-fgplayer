@@ -205,6 +205,13 @@ object MpvController {
     @Volatile private var switchLsfgInitReadyAtMs = -1L
     @Volatile private var switchSurfaceReadyAtMs = -1L
     @Volatile private var switchGateReleaseAtMs = -1L
+    // [2027-01-02 细分诊断] 异比例重建阶段拆分：旧FXFG销毁 / mpv attachDirect / cleanup / commit等待 / attach新捕获面
+    @Volatile private var switchStopDestroyMs = -1L
+    @Volatile private var switchAttachDirectMs = -1L
+    @Volatile private var switchCleanupMs = -1L
+    @Volatile private var switchCommitWaitMs = -1L
+    @Volatile private var switchAttachCaptureMs = -1L
+    @Volatile private var switchCommitTotalMs = -1L
     private var switchMode = "rebuild"
     private var switchReason = ""
     private var switchKey = ""
@@ -1078,6 +1085,12 @@ object MpvController {
         switchLsfgInitReadyAtMs = -1L
         switchSurfaceReadyAtMs = -1L
         switchGateReleaseAtMs = -1L
+        switchStopDestroyMs = -1L
+        switchAttachDirectMs = -1L
+        switchCleanupMs = -1L
+        switchCommitWaitMs = -1L
+        switchAttachCaptureMs = -1L
+        switchCommitTotalMs = -1L
         switchMode = "rebuild"
         switchReason = reason
         switchKey = ""
@@ -1478,14 +1491,36 @@ object MpvController {
         // If we leave it on vo=null, mpv cannot apply the container rotation
         // (its lavfi rotate filter is not in this libmpv build), and the
         // video stays sideways even after the gpu VO is reattached.
+        // [2027-01-02 细分诊断] 分别记录旧 FXFG 销毁、attachDirect、cleanup 耗时
+        val syncGen = loadGeneration
+        val stopStartAt = SystemClock.elapsedRealtime()
         stopLsfgInternal(detachMpv = false)
+        val stopEndAt = SystemClock.elapsedRealtime()
         // [2027-01-01 冷启动提速] mpv 已经在可见直出 Surface 上时不再重复 attachDirect，
         // 避免无意义的 VO 重建与 VIDEO_RECONFIG 事件（冷启动预热会被该事件重置几何防抖）。
         val alreadyOnDisplay = surfaceAttached && captureReader == null &&
             mpvSurface != null && mpvSurface === displaySurface &&
             displaySurface?.isValid == true
-        if (!alreadyOnDisplay) attachDirect()
+        var attachDirectMs = -1L
+        if (!alreadyOnDisplay) {
+            val attachStartAt = SystemClock.elapsedRealtime()
+            attachDirect()
+            attachDirectMs = SystemClock.elapsedRealtime() - attachStartAt
+        }
+        val cleanupStartAt = SystemClock.elapsedRealtime()
         cleanupCapture()
+        val cleanupMs = SystemClock.elapsedRealtime() - cleanupStartAt
+        val stopDestroyMs = stopEndAt - stopStartAt
+        if (syncGen == loadGeneration) {
+            switchStopDestroyMs = stopDestroyMs
+            switchAttachDirectMs = attachDirectMs
+            switchCleanupMs = cleanupMs
+        }
+        DiagLog.log(
+            "switch-perf",
+            "gen=$syncGen phase=start-sync stopDestroyMs=$stopDestroyMs attachDirectMs=$attachDirectMs " +
+                "cleanupMs=$cleanupMs skipAttach=$alreadyOnDisplay",
+        )
         val token = ++lsfgToken
         val activeConfig = activeFgConfig()
         lsfgStarting = true
@@ -1845,6 +1880,14 @@ object MpvController {
         periodNs: Long,
     ) {
         if (token != lsfgToken) return
+        val commitGen = loadGeneration
+        val commitEnterAt = SystemClock.elapsedRealtime()
+        val commitWaitMs = if (switchLsfgInitReadyAtMs > 0L) {
+            (commitEnterAt - switchLsfgInitReadyAtMs).coerceAtLeast(0L)
+        } else {
+            -1L
+        }
+        if (commitGen == loadGeneration) switchCommitWaitMs = commitWaitMs
         // A rotation/flip can land between FXFG init and this commit. The
         // capture reader was sized for the old geometry, so committing it
         // would feed a portrait frame into a landscape swapchain (the picture
@@ -1870,7 +1913,9 @@ object MpvController {
         // VO list, which makes mpv reinitialize the running VO on the new
         // `wid` and releases the visible SurfaceView producer without going
         // through vo=null (which would break 90° autorotation).
+        val attachCaptureStartAt = SystemClock.elapsedRealtime()
         attachMpvTo(reader.surface, captureW, captureH)
+        val attachCaptureMs = SystemClock.elapsedRealtime() - attachCaptureStartAt
         if (token != lsfgToken) return
         synchronized(lsfgNativeLock) {
             if (token != lsfgToken) {
@@ -1881,6 +1926,16 @@ object MpvController {
             LsfgFramegen.setOutputSurface(display, displayWidth, displayHeight)
             LsfgFramegen.setVsyncPeriodNs(periodNs)
         }
+        val commitDoneAt = SystemClock.elapsedRealtime()
+        if (commitGen == loadGeneration) {
+            switchAttachCaptureMs = attachCaptureMs
+            switchCommitTotalMs = commitDoneAt - commitEnterAt
+        }
+        DiagLog.log(
+            "switch-perf",
+            "gen=$commitGen phase=commit-done commitWaitMs=$commitWaitMs " +
+                "attachCaptureMs=$attachCaptureMs commitMs=${commitDoneAt - commitEnterAt}",
+        )
         DiagLog.log(
             "lsfg-diag",
             "captureHash=$captureSurfaceHash readerHash=${System.identityHashCode(reader.surface)} " +
@@ -3217,6 +3272,9 @@ object MpvController {
             "gen=$loadGeneration mode=${switchMode} reason=${switchReason} " +
                 "prefetchKnownSize=${knownSizeForLog()} " +
                 "lsfgInitStartToReadyMs=${delta(switchLsfgInitStartAtMs, switchLsfgInitReadyAtMs)} " +
+                "stopDestroyMs=$switchStopDestroyMs attachDirectMs=$switchAttachDirectMs " +
+                "cleanupMs=$switchCleanupMs commitWaitMs=$switchCommitWaitMs " +
+                "attachCaptureMs=$switchAttachCaptureMs commitTotalMs=$switchCommitTotalMs " +
                 "loadToFileLoadedMs=${delta(switchStartAtMs, switchFileLoadedAtMs)} " +
                 "fileLoadedToGeomMs=${delta(switchFileLoadedAtMs, switchGeomAtMs)} " +
                 "geomToDecisionMs=${delta(switchGeomAtMs, switchDecisionAtMs)} " +

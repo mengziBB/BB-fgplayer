@@ -6,7 +6,7 @@
 
 本地视频 · 网络存储 · 播放列表 · 高帧率流畅观看 · 手机 / 平板自适应
 
-**当前版本：v1.3.5** · 支持 Android 9 及以上 · arm64-v8a
+**当前版本：v1.3.6** · 支持 Android 9 及以上 · arm64-v8a
 
 [⬇️ 下载最新版本](https://github.com/mengziBB/BB-fgplayer/releases/latest) &nbsp;·&nbsp; [📄 查看全部更新](https://github.com/mengziBB/BB-fgplayer/releases)
 
@@ -94,12 +94,13 @@
 
 前往 **[Releases](https://github.com/mengziBB/BB-fgplayer/releases/latest)** 下载最新安装包。
 
-- **当前最新**：v1.3.5（`versionCode 38`）
+- **当前最新**：v1.3.6（`versionCode 39`）
 - **系统要求**：Android 9 及以上，arm64-v8a 设备
 - **安装说明**：使用统一的测试证书签名，旧版本用户可直接覆盖安装；仅用于自用与测试，不用于应用商店分发。正式分发请使用自己的签名密钥重新构建。
 
 ## 🆕 最近更新
 
+- **v1.3.6**：异比例重建细分诊断日志（`stopDestroyMs` / `attachDirectMs` / `cleanupMs` / `commitWaitMs` / `attachCaptureMs` / `commitTotalMs`），不改变播放与插帧时序，用于定位下一步提速点。
 - **v1.3.5**：DiagLog 复用脱敏结果并改为常驻日志流、AppUpdater 共享 OkHttp 连接池、暂停时停止 FXFG 统计轮询、播放列表按 URL 自动去重、补充历史进度/播放列表/旋转几何单元测试（21 项）；保留 v1.3.4 的 APK 体积优化与切集诊断增强。
 - **v1.3.4**：APK 从 18.62 MB 压缩至约 15.81 MB（裁剪 `libfxfg-android.so` 调试符号、压缩 `classes.dex`、精简启动图标）；MediaStore 预读视频宽高/旋转并输出 `prefetchKnownSize` 切集诊断字段；清理全部 `!!` 强制解包。
 - **v1.3.3**：修复切集/退出时历史播放进度被异步竞态误清零问题；新增同步落盘保护与进度防误覆盖；增强异比例切集分段诊断日志。
