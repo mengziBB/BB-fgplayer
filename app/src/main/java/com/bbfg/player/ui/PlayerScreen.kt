@@ -170,6 +170,7 @@ import com.bbfg.player.util.findSubtitlesFor
 import com.bbfg.player.util.formatTime
 import com.bbfg.player.util.isPlayableMedia
 import com.bbfg.player.util.sortedEntries
+import com.bbfg.player.ui.theme.LocalLiquidGlassDark
 import com.bbfg.player.ui.theme.PlayerGlassVariant
 import com.bbfg.player.ui.theme.liquidGlassActivePill
 import com.bbfg.player.ui.theme.liquidGlassCircle
@@ -2253,8 +2254,10 @@ private fun PlayerTransitionOverlay(
         enter = fadeIn(tween(0)),
         exit = fadeOut(tween(if (reduceMotion) 0 else 140)),
     ) {
+        // [2027-01-02 过渡层主题适配] 跟随应用深/浅色主题：深色沿用深空玻璃，浅色切换亮白玻璃与云雾底
+        val darkTheme = LocalLiquidGlassDark.current
         val palette = rememberLiquidGlassPalette(
-            player = true,
+            player = darkTheme,
             playerVariant = PlayerGlassVariant.ClearProminent,
         )
         // [2027-01-01 过渡进度条] 快速到 ~82% 后缓慢爬升至 ~94%，揭幕瞬间滑满 100% 并短促淡出
@@ -2285,14 +2288,44 @@ private fun PlayerTransitionOverlay(
             )
             value
         }
+        val backgroundBrush = if (darkTheme) {
+            Brush.verticalGradient(listOf(Color(0xFF0B101E), Color(0xFF111827)))
+        } else {
+            Brush.verticalGradient(palette.pageGradient)
+        }
+        val glowBrush = if (darkTheme) {
+            Brush.radialGradient(
+                listOf(
+                    Color(0xFF3B9BFF).copy(alpha = glowAlpha),
+                    Color(0xFF9B7BFF).copy(alpha = glowAlpha * 0.45f),
+                    Color.Transparent,
+                ),
+            )
+        } else {
+            Brush.radialGradient(
+                listOf(
+                    Color(0xFF7FC4FF).copy(alpha = glowAlpha * 0.9f),
+                    Color(0xFFC8B6FF).copy(alpha = glowAlpha * 0.55f),
+                    Color.Transparent,
+                ),
+            )
+        }
+        val titleColor = palette.textPrimary
+        val subtitleColor = palette.textSecondary
+        val trackColor = if (darkTheme) {
+            Color.White.copy(alpha = 0.14f)
+        } else {
+            Color(0xFF1B2A44).copy(alpha = 0.10f)
+        }
+        val barColors = if (darkTheme) {
+            listOf(Color(0xFFC6EDFF), Color(0xFF82C8FF), Color(0xFF9AA7FF))
+        } else {
+            listOf(Color(0xFF9ADDFF), Color(0xFF52A9FF), Color(0xFF8D95FF))
+        }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF0B101E), Color(0xFF111827)),
-                    ),
-                ),
+                .background(backgroundBrush),
             contentAlignment = Alignment.Center,
         ) {
             // [2027-01-02 过渡卡片重做] 按 PS 目标图：左右各留约 13.5% 屏宽、上下各留约 27.5% 屏高，
@@ -2308,15 +2341,7 @@ private fun PlayerTransitionOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                Color(0xFF3B9BFF).copy(alpha = glowAlpha),
-                                Color(0xFF9B7BFF).copy(alpha = glowAlpha * 0.45f),
-                                Color.Transparent,
-                            ),
-                        ),
-                    ),
+                    .background(glowBrush),
             )
             Box(
                 modifier = Modifier
@@ -2326,6 +2351,7 @@ private fun PlayerTransitionOverlay(
                         shape = RoundedCornerShape(50),
                         palette = palette,
                         borderWidth = 1.dp,
+                        shadowElevation = if (darkTheme) 0.dp else 12.dp,
                     )
                     .padding(
                         horizontal = cardHorizontalPadding,
@@ -2338,7 +2364,7 @@ private fun PlayerTransitionOverlay(
                 ) {
                     Text(
                         text = if (nextEpisode) "正在准备下一集" else "正在准备播放",
-                        color = Color.White,
+                        color = titleColor,
                         fontSize = titleSize,
                         lineHeight = titleSize * 1.15f,
                         fontWeight = FontWeight.SemiBold,
@@ -2348,7 +2374,7 @@ private fun PlayerTransitionOverlay(
                         Spacer(Modifier.height(cardHeight * 0.03f))
                         Text(
                             text = title,
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = subtitleColor,
                             fontSize = subtitleSize,
                             lineHeight = subtitleSize * 1.2f,
                             maxLines = 1,
@@ -2363,7 +2389,7 @@ private fun PlayerTransitionOverlay(
                             .fillMaxWidth()
                             .height(barHeight)
                             .clip(barShape)
-                            .background(Color.White.copy(alpha = 0.14f), barShape),
+                            .background(trackColor, barShape),
                     ) {
                         Box(
                             modifier = Modifier
@@ -2371,13 +2397,7 @@ private fun PlayerTransitionOverlay(
                                 .height(barHeight)
                                 .clip(barShape)
                                 .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color(0xFFC6EDFF),
-                                            Color(0xFF82C8FF),
-                                            Color(0xFF9AA7FF),
-                                        ),
-                                    ),
+                                    Brush.horizontalGradient(barColors),
                                     barShape,
                                 ),
                         )
