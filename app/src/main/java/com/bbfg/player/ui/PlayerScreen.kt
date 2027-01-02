@@ -131,6 +131,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -2273,6 +2274,8 @@ private fun PlayerTransitionOverlay(
             }
         }
         val shownProgress = if (reduceMotion) 0.88f else progress.value
+        // [2027-01-02 过渡卡片放大] 等待卡片宽度占屏幕 1/3（手机竖屏至少 280dp 以免过窄）
+        val cardWidth = maxOf(280.dp, (LocalConfiguration.current.screenWidthDp / 3f).dp)
         val glowAlpha = if (reduceMotion) {
             0.14f
         } else {
@@ -2310,20 +2313,21 @@ private fun PlayerTransitionOverlay(
             )
             Box(
                 modifier = Modifier
+                    .width(cardWidth)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(50),
                         palette = palette,
                         borderWidth = 1.dp,
                     )
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 26.dp, vertical = 18.dp),
             ) {
                 Column(
-                    modifier = Modifier.widthIn(min = 220.dp, max = 280.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = if (nextEpisode) "正在准备下一集" else "正在准备播放",
                         color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
@@ -2331,27 +2335,32 @@ private fun PlayerTransitionOverlay(
                         Text(
                             text = title,
                             color = Color.White.copy(alpha = 0.72f),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 244.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(12.dp))
+                    // [2027-01-02 过渡进度条] 加粗为 9dp 并改用柔和的三段渐变
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
+                            .height(9.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.16f)),
+                            .background(Color.White.copy(alpha = 0.14f)),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(shownProgress.coerceIn(0.04f, 1f))
-                                .height(4.dp)
+                                .height(9.dp)
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(Color(0xFF9BDCFF), Color(0xFF3B9BFF)),
+                                        listOf(
+                                            Color(0xFFC6EDFF),
+                                            Color(0xFF82C8FF),
+                                            Color(0xFF9AA7FF),
+                                        ),
                                     ),
                                     RoundedCornerShape(50),
                                 ),

@@ -6,7 +6,7 @@
 
 本地视频 · 网络存储 · 播放列表 · 高帧率流畅观看 · 手机 / 平板自适应
 
-**当前版本：v1.3.8** · 支持 Android 9 及以上 · arm64-v8a
+**当前版本：v1.3.9** · 支持 Android 9 及以上 · arm64-v8a
 
 [⬇️ 下载最新版本](https://github.com/mengziBB/BB-fgplayer/releases/latest) &nbsp;·&nbsp; [📄 查看全部更新](https://github.com/mengziBB/BB-fgplayer/releases)
 
@@ -94,12 +94,13 @@
 
 前往 **[Releases](https://github.com/mengziBB/BB-fgplayer/releases/latest)** 下载最新安装包。
 
-- **当前最新**：v1.3.8（`versionCode 41`）
+- **当前最新**：v1.3.9（`versionCode 42`）
 - **系统要求**：Android 9 及以上，arm64-v8a 设备
 - **安装说明**：使用统一的测试证书签名，旧版本用户可直接覆盖安装；仅用于自用与测试，不用于应用商店分发。正式分发请使用自己的签名密钥重新构建。
 
 ## 🆕 最近更新
 
+- **v1.3.9**：放大换集/起播过渡等待卡片，宽度占屏幕约 1/3（手机竖屏至少 280dp）；加粗过渡进度条至 9dp 并改为柔和的三段式渐变；标题与剧名层级同步放大。
 - **v1.3.8**：异比例热重建方案 A 第二步：取消热重建固定 100ms commit 等待，几何防抖提交后立即放行，新捕获面就绪即切换输出；保留 120ms 首帧稳定窗口与冷启动 140ms 缓冲。
 - **v1.3.7**：异比例热重建方案 A 第一步：保留旧捕获 ImageReader 绑定，跳过重建过程中的 `attachDirect()` 中转，待新捕获面提交后再切换 mpv 并关闭旧 reader；保留 100ms commit 等待与 120ms 首帧稳定窗口不变。
 - **v1.3.6**：异比例重建细分诊断日志（`stopDestroyMs` / `attachDirectMs` / `cleanupMs` / `commitWaitMs` / `attachCaptureMs` / `commitTotalMs`），不改变播放与插帧时序，用于定位下一步提速点。
