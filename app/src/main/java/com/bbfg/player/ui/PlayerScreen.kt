@@ -131,7 +131,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -2274,8 +2273,6 @@ private fun PlayerTransitionOverlay(
             }
         }
         val shownProgress = if (reduceMotion) 0.88f else progress.value
-        // [2027-01-02 过渡卡片放大] 等待卡片宽度占屏幕 1/3（手机竖屏至少 280dp 以免过窄）
-        val cardWidth = maxOf(280.dp, (LocalConfiguration.current.screenWidthDp / 3f).dp)
         val glowAlpha = if (reduceMotion) {
             0.14f
         } else {
@@ -2288,7 +2285,7 @@ private fun PlayerTransitionOverlay(
             )
             value
         }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
@@ -2298,6 +2295,16 @@ private fun PlayerTransitionOverlay(
                 ),
             contentAlignment = Alignment.Center,
         ) {
+            // [2027-01-02 过渡卡片重做] 按 PS 目标图：左右各留约 13.5% 屏宽、上下各留约 27.5% 屏高，
+            // 卡片约占屏幕宽 73% × 高 45%，框内文字与进度条按卡体比例同步放大。
+            val cardWidth = maxWidth * 0.73f
+            val cardHeight = maxHeight * 0.45f
+            val cardHorizontalPadding = cardWidth * 0.06f
+            val cardVerticalPadding = cardHeight * 0.065f
+            val titleSize = (cardHeight.value * 0.11f).sp
+            val subtitleSize = (cardHeight.value * 0.075f).sp
+            val barHeight = cardHeight * 0.115f
+            val barShape = RoundedCornerShape(barHeight / 2)
             Box(
                 Modifier
                     .fillMaxSize()
@@ -2314,37 +2321,43 @@ private fun PlayerTransitionOverlay(
             Box(
                 modifier = Modifier
                     .width(cardWidth)
+                    .height(cardHeight)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(50),
                         palette = palette,
                         borderWidth = 1.dp,
                     )
-                    .padding(horizontal = 26.dp, vertical = 18.dp),
+                    .padding(
+                        horizontal = cardHorizontalPadding,
+                        vertical = cardVerticalPadding,
+                    ),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
                         text = if (nextEpisode) "正在准备下一集" else "正在准备播放",
                         color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = titleSize,
+                        lineHeight = titleSize * 1.15f,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                     if (title.isNotBlank()) {
+                        Spacer(Modifier.height(cardHeight * 0.03f))
                         Text(
                             text = title,
                             color = Color.White.copy(alpha = 0.72f),
-                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = subtitleSize,
+                            lineHeight = subtitleSize * 1.2f,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    // [2027-01-02 过渡进度条] 9dp 胖胶囊：轨道与填充都用半圆端头，避免边角发方
-                    val barHeight = 9.dp
-                    val barShape = RoundedCornerShape(barHeight / 2)
+                    Spacer(Modifier.height(cardHeight * 0.13f))
+                    // [2027-01-02 过渡进度条] 奶胖胶囊：按卡体比例加粗，轨道与填充严格半圆端头
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

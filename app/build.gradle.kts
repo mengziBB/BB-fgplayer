@@ -31,8 +31,8 @@ android {
         applicationId = "com.bbfg.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 43
-        versionName = "1.3.10"
+        versionCode = 44
+        versionName = "1.3.11"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
