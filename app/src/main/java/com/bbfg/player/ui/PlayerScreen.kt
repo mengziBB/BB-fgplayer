@@ -2342,18 +2342,21 @@ private fun PlayerTransitionOverlay(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    // [2027-01-02 过渡进度条] 加粗为 9dp 并改用柔和的三段渐变
+                    // [2027-01-02 过渡进度条] 9dp 胖胶囊：轨道与填充都用半圆端头，避免边角发方
+                    val barHeight = 9.dp
+                    val barShape = RoundedCornerShape(barHeight / 2)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(9.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.14f)),
+                            .height(barHeight)
+                            .clip(barShape)
+                            .background(Color.White.copy(alpha = 0.14f), barShape),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(shownProgress.coerceIn(0.04f, 1f))
-                                .height(9.dp)
+                                .height(barHeight)
+                                .clip(barShape)
                                 .background(
                                     Brush.horizontalGradient(
                                         listOf(
@@ -2362,7 +2365,7 @@ private fun PlayerTransitionOverlay(
                                             Color(0xFF9AA7FF),
                                         ),
                                     ),
-                                    RoundedCornerShape(50),
+                                    barShape,
                                 ),
                         )
                     }
