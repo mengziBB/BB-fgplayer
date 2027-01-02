@@ -2015,13 +2015,13 @@ private fun playbackModeIcon(mode: PlaybackMode) = when (mode) {
     PlaybackMode.LIST_LOOP -> Icons.Rounded.Repeat
 }
 
-private fun isPlaybackFinished(position: Double, duration: Double, eof: Boolean): Boolean {
+internal fun isPlaybackFinished(position: Double, duration: Double, eof: Boolean): Boolean {
     if (eof) return true
     if (!position.isFinite() || position <= 0.0 || !duration.isFinite() || duration <= 0.0) return false
     return position >= duration - 5.0 || position / duration >= 0.95
 }
 
-private fun historyPosition(position: Double, duration: Double, eof: Boolean): Double {
+internal fun historyPosition(position: Double, duration: Double, eof: Boolean): Double {
     if (isPlaybackFinished(position, duration, eof)) return 0.0
     return position.coerceAtLeast(0.0)
 }

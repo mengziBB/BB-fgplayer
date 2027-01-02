@@ -101,12 +101,11 @@ object AppUpdater {
         .followSslRedirects(true)
         .build()
 
-    private val downloadClient: OkHttpClient = OkHttpClient.Builder()
+    // [2027-01-02 优化] 复用 apiClient 的连接池与 Dispatcher，仅覆盖下载超时，减少重复线程池/连接池
+    private val downloadClient: OkHttpClient = apiClient.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(10, TimeUnit.MINUTES)
-        .followRedirects(true)
-        .followSslRedirects(true)
         .build()
 
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)

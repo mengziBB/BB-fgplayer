@@ -598,7 +598,7 @@ class SettingsStore(context: Context) {
                     Playlist(
                         id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                         name = o.optString("name").ifBlank { DEFAULT_PLAYLIST_NAME },
-                        items = items,
+                        items = dedupePlaylistItems(items),
                         updatedAt = o.optLong("updatedAt", 0L),
                     )
                 }
@@ -615,9 +615,11 @@ class SettingsStore(context: Context) {
 
     @Synchronized
     fun savePlaylists(list: List<Playlist>) {
-        playlistsCache = list
+        // [2027-01-02 防护] 统一按 URL 去重，避免异常/旧数据/导入数据出现重复 key 导致 LazyColumn 崩溃
+        val normalized = list.map { p -> p.copy(items = dedupePlaylistItems(p.items)) }
+        playlistsCache = normalized
         val arr = JSONArray()
-        list.forEach { p ->
+        normalized.forEach { p ->
             val itemsArr = JSONArray()
             p.items.forEach { item ->
                 itemsArr.put(
@@ -973,4 +975,14 @@ internal fun resolveHistoryPosition(
         return existingPosition
     }
     return incoming
+}
+/** 播放列表项按 URL 去重（保留首次出现、丢弃空 URL），防止重复 Compose key 导致崩溃。 */
+internal fun dedupePlaylistItems(items: List<PlaylistItem>): List<PlaylistItem> {
+    if (items.size <= 1) return items.filter { it.url.isNotBlank() }
+    val seen = HashSet<String>(items.size)
+    val out = ArrayList<PlaylistItem>(items.size)
+    for (item in items) {
+        if (item.url.isNotBlank() && seen.add(item.url)) out += item
+    }
+    return out
 }

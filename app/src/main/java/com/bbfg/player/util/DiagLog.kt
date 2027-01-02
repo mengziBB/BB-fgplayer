@@ -5,8 +5,12 @@ import android.app.Application
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,6 +36,11 @@ object DiagLog {
     private var installed = false
     private var cleanMarked = false
     private var truncated = false
+    // [2027-01-02 优化] 常驻日志输出流：避免每条日志 stat + open + write + close；
+    // 每条日志写入后立即 flush，保持崩溃/强杀场景下的落盘安全性。
+    private var fileWriter: BufferedWriter? = null
+    private var writerFile: File? = null
+    private var currentBytes: Long = 0L
 
     // [2027-01-01 优化 05] 日志异步落盘：热路径只做入队，由单后台线程顺序写入，队列满时丢弃最旧任务避免内存膨胀
     private val writer: ThreadPoolExecutor = ThreadPoolExecutor(
@@ -70,8 +79,18 @@ object DiagLog {
 
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val file = File(base, "log-$stamp.txt")
-        currentFile = file
+        synchronized(lock) {
+            runCatching { fileWriter?.close() }
+            fileWriter = null
+            writerFile = null
+            currentBytes = 0L
+            truncated = false
+        }
         runCatching { file.writeText(header(context)) }
+        currentFile = file
+        synchronized(lock) {
+            ensureWriterLocked(file)
+        }
         trimOld(base)
         installUncaughtHandler()
     }
@@ -92,13 +111,29 @@ object DiagLog {
         val file = currentFile ?: return
         // [2027-01-01 切集提速诊断] 仅低频率链路日志同步镜像到 logcat，便于 USB 抓取精确时序；
         // 仍按既有脱敏规则处理，不输出高频抓帧日志。
+        // [2027-01-02 优化] 镜像日志只脱敏一次，并把结果直接交回异步落盘复用。
+        var redactedForMirror: String? = null
         when (tag) {
-            "switch-perf" -> runCatching { Log.i("bbfg-switch-perf", redact(message)) }
-            "first-frame-gate", "lsfg", "video-geom" ->
-                runCatching { Log.i("bbfg-flow", "${tag}: ${redact(message)}") }
+            "switch-perf" -> {
+                val redacted = redact(message)
+                redactedForMirror = redacted
+                runCatching { Log.i("bbfg-switch-perf", redacted) }
+            }
+            "first-frame-gate", "lsfg", "video-geom" -> {
+                val redacted = redact(message)
+                redactedForMirror = redacted
+                runCatching { Log.i("bbfg-flow", "${tag}: $redacted") }
+            }
         }
+        val mirroredText = redactedForMirror
         runCatching {
-            writer.execute { appendLine(file, tag, message) }
+            writer.execute {
+                if (mirroredText != null) {
+                    appendLine(file, tag, mirroredText, alreadyRedacted = true)
+                } else {
+                    appendLine(file, tag, message)
+                }
+            }
         }
     }
 
@@ -106,26 +141,60 @@ object DiagLog {
     private fun logSync(tag: String, message: String) {
         val file = currentFile ?: return
         appendLine(file, tag, message)
+        flushWriterNow()
     }
 
-    private fun appendLine(file: File, tag: String, message: String) {
-        val line = "${timestamp()} [$tag] ${redact(message)}\n"
+    private fun appendLine(
+        file: File,
+        tag: String,
+        message: String,
+        alreadyRedacted: Boolean = false,
+    ) {
+        val text = if (alreadyRedacted) message else redact(message)
+        val line = "${timestamp()} [$tag] $text\n"
         synchronized(lock) {
             if (truncated) return
             runCatching {
-                if (file.length() > MAX_FILE_BYTES) {
+                val out = ensureWriterLocked(file) ?: return
+                val lineBytes = line.toByteArray(Charsets.UTF_8).size
+                if (currentBytes + lineBytes > MAX_FILE_BYTES) {
                     truncated = true
-                    file.appendText("${timestamp()} [diag] 日志已达大小上限，停止写入本会话\n")
+                    out.write("${timestamp()} [diag] 日志已达大小上限，停止写入本会话\n")
+                    out.flush()
                     return
                 }
-                file.appendText(line)
+                out.write(line)
+                currentBytes += lineBytes
+                // 每条立即 flush：保持崩溃/强杀后的日志尾部可见；仍省去逐条 stat + open + close
+                out.flush()
             }
+        }
+    }
+
+    private fun ensureWriterLocked(file: File): BufferedWriter? {
+        val existing = fileWriter
+        if (existing != null && writerFile == file) return existing
+        runCatching { existing?.close() }
+        fileWriter = null
+        writerFile = null
+        val opened = FileOutputStream(file, true).let { fos ->
+            BufferedWriter(OutputStreamWriter(fos, Charsets.UTF_8), 8192)
+        }
+        fileWriter = opened
+        writerFile = file
+        currentBytes = file.length()
+        return opened
+    }
+
+    private fun flushWriterNow() {
+        synchronized(lock) {
+            runCatching { fileWriter?.flush() }
         }
     }
 
     private fun flush() {
         runCatching {
-            writer.submit {}.get(1500L, TimeUnit.MILLISECONDS)
+            writer.submit { flushWriterNow() }.get(1500L, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -152,7 +221,13 @@ object DiagLog {
         flush()
         synchronized(lock) {
             runCatching { sessionMarker?.delete() }
-            currentFile?.let { file -> runCatching { file.appendText("\n$CLEAN_MARKER\n") } }
+            currentFile?.let { file ->
+                runCatching {
+                    val out = ensureWriterLocked(file)
+                    out?.write("\n$CLEAN_MARKER\n")
+                    out?.flush()
+                }
+            }
         }
     }
 

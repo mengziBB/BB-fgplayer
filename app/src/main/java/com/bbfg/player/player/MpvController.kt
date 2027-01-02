@@ -29,6 +29,8 @@ import com.bbfg.player.data.FrameGenConfig
 import com.bbfg.player.data.SubtitleTrack
 import com.bbfg.player.lsfg.LsfgFramegen
 import com.bbfg.player.util.DiagLog
+import com.bbfg.player.util.computeCaptureSize
+import com.bbfg.player.util.normalizeCaptureSize
 import dev.jdtech.mpv.MPVLib
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -262,6 +264,14 @@ object MpvController {
     private val statsTick = object : Runnable {
         override fun run() {
             if (!statsRunning || !lsfgActive) return
+            // [2027-01-02 优化] 暂停/后台暂停态不再每秒轮询 7 个 JNI 统计与每 5 秒日志刷屏；
+            // 清空基线，恢复播放后的第一帧只重建基线，不把暂停时长计入 FPS。
+            if (_state.value.paused) {
+                lastStats = null
+                lastStatsAt = 0L
+                mainHandler.postDelayed(this, 1000L)
+                return
+            }
             val now = SystemClock.elapsedRealtime()
             val snap = LsfgFramegen.stats()
             if (snap != null) {
@@ -932,30 +942,6 @@ object MpvController {
         }
         val (orientedW, orientedH) = normalizeOrientation(displayWidth, displayHeight)
         return normalizeCaptureSize(orientedW, orientedH)
-    }
-
-    private fun computeCaptureSize(videoW: Int, videoH: Int, rotation: Int): Pair<Int, Int> {
-        val swapped = ((rotation % 180) + 180) % 180 != 0
-        val w = if (swapped) videoH else videoW
-        val h = if (swapped) videoW else videoH
-        return normalizeCaptureSize(w, h)
-    }
-
-    private fun normalizeCaptureSize(srcW: Int, srcH: Int): Pair<Int, Int> {
-        var w = max(srcW, 2)
-        var h = max(srcH, 2)
-        // [2027-01-01 旋转修复] 捕获尺寸只由视频自身比例和固定 1920 上限决定，不随屏幕/布局旋转变化，
-        // 避免手机横竖屏切换时 captureSize 改变触发 FXFG 重建黑屏。
-        val longCap = 1920
-        val longEdge = max(w, h)
-        if (longEdge > longCap) {
-            val scale = longCap.toFloat() / longEdge
-            w = (w * scale).roundToInt().coerceAtLeast(2)
-            h = (h * scale).roundToInt().coerceAtLeast(2)
-        }
-        if (w % 2 != 0) w--
-        if (h % 2 != 0) h--
-        return max(w, 2) to max(h, 2)
     }
 
     private fun ensureThermalMonitor(ctx: Context) {
