@@ -2872,10 +2872,10 @@ object MpvController {
     }
 
     /**
-     * [2027-01-01 切集提速] 绑定 loadGeneration 在几何稳定提交后再短暂等待后切换 FXFG 输出。
-     * 原来的固定 900ms 是从 FILE_LOADED 起算；现在几何提交已包含防抖稳定判定，
-     * 这里只保留覆盖初始 VO/旋转收尾的短缓冲（冷启动 140ms / 热重建 100ms），
-     * 且 FXFG 初始化耗时与该缓冲并行重叠，初始化慢时不会再额外多等。
+     * [2027-01-01 切集提速] 绑定 loadGeneration 在几何稳定提交后再切换 FXFG 输出。
+     * 原来的固定 900ms 是从 FILE_LOADED 起算；现在几何提交已包含防抖稳定判定。
+     * [2027-01-02 方案A第二步] 热重建已在真机确认跳过 attachDirect 稳定，不再固定等待 100ms，
+     * 几何提交后立即放行并等 FXFG 初始化完成直接提交；冷启动仍保留 140ms 缓冲。
      */
     private fun scheduleFileLoadedCommit(delayMs: Long) {
         val generation = loadGeneration
@@ -3212,9 +3212,9 @@ object MpvController {
                 }
             }
             if (!reused && fgEnabled) {
-                // 复用命中时无需等待输出提交；重建路径在几何稳定后仅留短缓冲，
-                // 且与已启动的 FXFG 初始化并行重叠。
-                scheduleFileLoadedCommit(if (firstVideoFramePresented) 100L else 140L)
+                // 复用命中时无需等待输出提交；热重建在几何防抖提交后立即放行，
+                // 新捕获面初始化完成即提交（不再固定多等 100ms）；冷启动仍保留 140ms 缓冲。
+                scheduleFileLoadedCommit(if (firstVideoFramePresented) 0L else 140L)
             }
             speculativeCaptureW = 0
             speculativeCaptureH = 0
