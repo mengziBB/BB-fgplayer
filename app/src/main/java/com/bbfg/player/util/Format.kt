@@ -44,7 +44,7 @@ object NaturalNameComparator : Comparator<String> {
         if (isAscii(a) && isAscii(b)) {
             RustCoreBridge.naturalCompare(a, b)?.let { return it }
         }
-        val c = collator.get()!!
+        val c = collator.get() ?: Collator.getInstance(Locale.CHINA)
         var i = 0
         var j = 0
         while (i < a.length && j < b.length) {

@@ -302,7 +302,8 @@ private fun HistoryRow(
         0
     }
     // [2027-01-01 优化 05] 复用 ThreadLocal 日期格式器，避免每行/每次重组新建
-    val date = historyDateFormat.get()!!.format(Date(entry.updatedAt))
+    val date = (historyDateFormat.get() ?: SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()))
+        .format(Date(entry.updatedAt))
     val palette = rememberLiquidGlassPalette()
     val detail = buildString {
         if (entry.duration > 0) {

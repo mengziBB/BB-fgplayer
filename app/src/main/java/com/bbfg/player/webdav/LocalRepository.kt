@@ -99,6 +99,10 @@ object LocalRepository {
         add(MediaStore.Video.Media.SIZE)
         add(MediaStore.Video.Media.DATE_MODIFIED)
         if (includeDuration) add(MediaStore.Video.Media.DURATION)
+        // [2027-01-02] 预读编码宽高/旋转，供切集诊断与后续提速使用
+        add(MediaStore.Video.Media.WIDTH)
+        add(MediaStore.Video.Media.HEIGHT)
+        add(MediaStore.Video.Media.ORIENTATION)
         add(MediaStore.Video.Media.DATA)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             add(MediaStore.Video.Media.RELATIVE_PATH)
@@ -208,6 +212,9 @@ object LocalRepository {
                 val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val durIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
+                val widthIdx = c.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                val heightIdx = c.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                val rotationIdx = c.getColumnIndex(MediaStore.Video.Media.ORIENTATION)
                 val dataIdx = c.getColumnIndex(MediaStore.Video.Media.DATA)
                 val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     c.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
@@ -220,6 +227,9 @@ object LocalRepository {
                     val size = c.getLong(sizeIdx)
                     val modified = c.getLong(modIdx) * 1000L
                     val duration = if (durIdx >= 0 && !c.isNull(durIdx)) c.getLong(durIdx) else 0L
+                    val width = if (widthIdx >= 0 && !c.isNull(widthIdx)) c.getInt(widthIdx) else 0
+                    val height = if (heightIdx >= 0 && !c.isNull(heightIdx)) c.getInt(heightIdx) else 0
+                    val rotation = if (rotationIdx >= 0 && !c.isNull(rotationIdx)) c.getInt(rotationIdx) else 0
                     val data = if (dataIdx >= 0 && !c.isNull(dataIdx)) c.getString(dataIdx) else null
                     val rel = if (relIdx >= 0 && !c.isNull(relIdx)) c.getString(relIdx) else null
                     val dirPath = resolveFullDirectoryPath(data, rel)
@@ -233,6 +243,9 @@ object LocalRepository {
                             lastModified = modified.toString(),
                             durationMs = duration,
                             localPath = dirPath,
+                            width = width,
+                            height = height,
+                            rotation = rotation,
                         ),
                     )
                 }
@@ -372,6 +385,9 @@ object LocalRepository {
                 val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modIdx = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val durIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
+                val widthIdx = c.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                val heightIdx = c.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                val rotationIdx = c.getColumnIndex(MediaStore.Video.Media.ORIENTATION)
                 val dataIdx = c.getColumnIndex(MediaStore.Video.Media.DATA)
                 val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     c.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
@@ -384,6 +400,9 @@ object LocalRepository {
                     val size = c.getLong(sizeIdx)
                     val modified = c.getLong(modIdx) * 1000L
                     val duration = if (durIdx >= 0 && !c.isNull(durIdx)) c.getLong(durIdx) else 0L
+                    val width = if (widthIdx >= 0 && !c.isNull(widthIdx)) c.getInt(widthIdx) else 0
+                    val height = if (heightIdx >= 0 && !c.isNull(heightIdx)) c.getInt(heightIdx) else 0
+                    val rotation = if (rotationIdx >= 0 && !c.isNull(rotationIdx)) c.getInt(rotationIdx) else 0
                     val data = if (dataIdx >= 0 && !c.isNull(dataIdx)) c.getString(dataIdx) else null
                     val rel = if (relIdx >= 0 && !c.isNull(relIdx)) c.getString(relIdx) else null
                     val dirPath = resolveFullDirectoryPath(data, rel)
@@ -397,6 +416,9 @@ object LocalRepository {
                             lastModified = modified.toString(),
                             durationMs = duration,
                             localPath = dirPath,
+                            width = width,
+                            height = height,
+                            rotation = rotation,
                         ),
                     )
                 }

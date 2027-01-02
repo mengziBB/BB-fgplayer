@@ -300,6 +300,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             resolvedHeaders(),
             req.subtitles,
             startAt,
+            knownVideoWidth = req.knownVideoWidth,
+            knownVideoHeight = req.knownVideoHeight,
+            knownVideoRotation = req.knownVideoRotation,
         )
     }
 
@@ -495,9 +498,11 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         }
     }
 
+    val lockedOrientationValue = lockedOrientation
+    val manualOrientationValue = manualOrientation
     val targetOrientation = when {
-        screenLocked && lockedOrientation != null -> lockedOrientation!!
-        manualOrientation != null -> manualOrientation!!
+        screenLocked && lockedOrientationValue != null -> lockedOrientationValue
+        manualOrientationValue != null -> manualOrientationValue
         orientationMode == SettingsStore.ORIENTATION_SYSTEM ->
             ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         orientationMode == SettingsStore.ORIENTATION_LANDSCAPE ->
@@ -582,6 +587,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             sourceKey = key,
             playlistId = activeRequest.playlistId,
             fromAllVideos = activeRequest.fromAllVideos,
+            knownVideoWidth = entry.width,
+            knownVideoHeight = entry.height,
+            knownVideoRotation = entry.rotation,
         )
         errorDismissed = false
         // [2026-12-29 S2][2027-01-01 切集提速] 切集时先隐藏 UI 并立即拉起不透明过渡层；
@@ -595,6 +603,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             nextReq.url,
             nextReq.headers,
             nextReq.subtitles,
+            knownVideoWidth = nextReq.knownVideoWidth,
+            knownVideoHeight = nextReq.knownVideoHeight,
+            knownVideoRotation = nextReq.knownVideoRotation,
         )
     }
 
@@ -1165,6 +1176,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                     resolvedHeaders(),
                                     req.subtitles,
                                     startAt,
+                                    knownVideoWidth = req.knownVideoWidth,
+                                    knownVideoHeight = req.knownVideoHeight,
+                                    knownVideoRotation = req.knownVideoRotation,
                                 )
                             }
                         }
@@ -1706,6 +1720,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                     resolvedHeaders(),
                                     req.subtitles,
                                     req.startPosition,
+                                    knownVideoWidth = req.knownVideoWidth,
+                                    knownVideoHeight = req.knownVideoHeight,
+                                    knownVideoRotation = req.knownVideoRotation,
                                 )
                                 showHint("正在重试")
                             }) { Text("重试", color = Color.White) }
@@ -1724,6 +1741,9 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                                     resolvedHeaders(),
                                     req.subtitles,
                                     at,
+                                    knownVideoWidth = req.knownVideoWidth,
+                                    knownVideoHeight = req.knownVideoHeight,
+                                    knownVideoRotation = req.knownVideoRotation,
                                 )
                                 showHint("已切换软件解码重试")
                             }) { Text("软件解码重试", color = Color.White) }

@@ -42,6 +42,10 @@ data class MediaEntry(
     val lastModified: String = "",
     val durationMs: Long = 0L,
     val localPath: String = "",
+    // [2027-01-02] MediaStore 预读的编码宽高/旋转（仅用于切集诊断日志，0 表示未知）
+    val width: Int = 0,
+    val height: Int = 0,
+    val rotation: Int = 0,
 )
 
 // [PLAYLIST] 播放模式：单个循环 / 随机播放 / 顺序播放 / 列表循环

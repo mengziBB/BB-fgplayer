@@ -31,8 +31,8 @@ android {
         applicationId = "com.bbfg.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 36
-        versionName = "1.3.3"
+        versionCode = 37
+        versionName = "1.3.4"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -104,6 +104,10 @@ android {
             )
         }
         jniLibs {
+            useLegacyPackaging = true
+        }
+        // [2027-01-02 APK 体积优化] 压缩 classes.dex，预计减少约 1.5 MB；Android 9+ 完整支持
+        dex {
             useLegacyPackaging = true
         }
     }

@@ -31,6 +31,10 @@ val PlayerRequestSaver: Saver<PlayerRequest?, Any> = listSaver(
             // [PLAYLIST] 尾部追加 playlistId / fromAllVideos，旧记录无此两项时按默认值恢复
             out += req.playlistId ?: ""
             out += req.fromAllVideos.toString()
+            // [2027-01-02] 追加 MediaStore 预读几何，旧记录缺失时按 0 未知恢复
+            out += req.knownVideoWidth.toString()
+            out += req.knownVideoHeight.toString()
+            out += req.knownVideoRotation.toString()
             out
         }
     },
@@ -64,6 +68,9 @@ val PlayerRequestSaver: Saver<PlayerRequest?, Any> = listSaver(
                 startPosition = list[3].toString().toDoubleOrNull() ?: 0.0,
                 playlistId = playlistId,
                 fromAllVideos = fromAllVideos,
+                knownVideoWidth = list.getOrNull(index + 2)?.toString()?.toIntOrNull() ?: 0,
+                knownVideoHeight = list.getOrNull(index + 3)?.toString()?.toIntOrNull() ?: 0,
+                knownVideoRotation = list.getOrNull(index + 4)?.toString()?.toIntOrNull() ?: 0,
             )
         }
     },

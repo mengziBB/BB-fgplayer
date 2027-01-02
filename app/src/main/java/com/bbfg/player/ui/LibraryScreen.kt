@@ -450,6 +450,9 @@ fun LibraryScreen(
                             subtitles = findSubtitlesFor(entry, state.rawEntries),
                             sourceKey = state.selectedKey ?: "",
                             fromAllVideos = inAllVideos,
+                            knownVideoWidth = entry.width,
+                            knownVideoHeight = entry.height,
+                            knownVideoRotation = entry.rotation,
                         ),
                     )
                 }
@@ -1170,6 +1173,7 @@ private fun LibraryHeader(
 @Composable
 private fun LibraryStatus(state: LibraryUiState, onRetry: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val error = state.error
     when {
         state.loading && state.entries.isEmpty() -> Box(
             Modifier.fillMaxWidth().height(240.dp),
@@ -1177,8 +1181,8 @@ private fun LibraryStatus(state: LibraryUiState, onRetry: () -> Unit) {
         ) {
             CircularProgressIndicator(color = scheme.primary)
         }
-        state.error != null && state.entries.isEmpty() -> Box(Modifier.fillMaxWidth().height(240.dp)) {
-            ErrorState(state.error!!, onRetry)
+        error != null && state.entries.isEmpty() -> Box(Modifier.fillMaxWidth().height(240.dp)) {
+            ErrorState(error, onRetry)
         }
         else -> Column(
             Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 32.dp),
@@ -1571,7 +1575,8 @@ private fun formatEntryDate(raw: String): String {
     val millis = trimmed.toLongOrNull() ?: return trimmed
     if (millis <= 0L) return ""
     return runCatching {
-        entryDateFormat.get()!!.format(java.util.Date(millis))
+        (entryDateFormat.get() ?: java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()))
+            .format(java.util.Date(millis))
     }.getOrDefault("")
 }
 

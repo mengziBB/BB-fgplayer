@@ -372,5 +372,5 @@ object DiagLog {
     }
 
     private fun timestamp(): String =
-        timeFormat.get()!!.format(Date())
+        (timeFormat.get() ?: SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)).format(Date())
 }

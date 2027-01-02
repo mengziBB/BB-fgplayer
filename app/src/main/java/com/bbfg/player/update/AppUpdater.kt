@@ -380,7 +380,8 @@ object AppUpdater {
         )
         val assets = parseWebAssets(assetsHtml)
         if (assets.isEmpty()) throw IOException("该版本没有提供 APK 安装包附件")
-        val chosen = assets.maxByOrNull { it.score }!!
+        val chosen = assets.maxByOrNull { it.score }
+            ?: throw IOException("该版本没有提供 APK 安装包附件")
         return UpdateInfo(
             tagName = tag,
             versionName = version,
@@ -584,7 +585,8 @@ object AppUpdater {
                     _state.value = UpdateUiState.Downloading(info, downloaded, total)
                 }
 
-                val expected = info.sha256!!.trim()
+                val expected = info.sha256?.trim().orEmpty()
+                if (expected.isBlank()) throw IOException("发布附件缺少 SHA-256 校验值，已拒绝安装")
                 val actual = sha256Of(part)
                 if (!actual.equals(expected, ignoreCase = true)) {
                     DiagLog.log("update", "SHA-256 不一致 expected=$expected actual=$actual")

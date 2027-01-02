@@ -206,6 +206,9 @@ object MpvController {
     private var switchMode = "rebuild"
     private var switchReason = ""
     private var switchKey = ""
+    private var switchKnownWidth = 0
+    private var switchKnownHeight = 0
+    private var switchKnownRotation = 0
     @Volatile private var videoLoaded = false
     private var videoFileLoaded = false
     @Volatile private var pendingLsfgCommit: (() -> Unit)? = null
@@ -1098,9 +1101,17 @@ object MpvController {
         }
         DiagLog.log(
             "switch-perf",
-            "gen=$loadGen phase=load candidate=$candidate reason=$reason",
+            "gen=$loadGen phase=load candidate=$candidate reason=$reason " +
+                "prefetchKnownSize=${knownSizeForLog()}",
         )
     }
+
+    private fun knownSizeForLog(): String =
+        if (switchKnownWidth > 0 && switchKnownHeight > 0) {
+            "${switchKnownWidth}x${switchKnownHeight}@${switchKnownRotation}"
+        } else {
+            "unknown"
+        }
 
     private fun markReuseRejected(reason: String, key: String = "") {
         switchDecisionAtMs = SystemClock.elapsedRealtime()
@@ -2077,6 +2088,9 @@ object MpvController {
         headers: Map<String, String>,
         subtitles: List<SubtitleTrack>,
         startPosition: Double = 0.0,
+        knownVideoWidth: Int = 0,
+        knownVideoHeight: Int = 0,
+        knownVideoRotation: Int = 0,
     ) {
         if (!initialized) {
             DiagLog.log("load", "拒绝播放：libmpv 未初始化")
@@ -2092,6 +2106,9 @@ object MpvController {
         loadGeneration++
         clearReuseState()
         reusePipelineEligible = reuseCandidate
+        switchKnownWidth = knownVideoWidth.coerceAtLeast(0)
+        switchKnownHeight = knownVideoHeight.coerceAtLeast(0)
+        switchKnownRotation = ((knownVideoRotation % 360) + 360) % 360
         resetSwitchPerf(
             loadGeneration,
             reuseCandidate,
@@ -3212,7 +3229,7 @@ object MpvController {
         DiagLog.log(
             "switch-perf",
             "gen=$loadGeneration mode=${switchMode} reason=${switchReason} " +
-                "prefetchKnownSize=unknown " +
+                "prefetchKnownSize=${knownSizeForLog()} " +
                 "lsfgInitStartToReadyMs=${delta(switchLsfgInitStartAtMs, switchLsfgInitReadyAtMs)} " +
                 "loadToFileLoadedMs=${delta(switchStartAtMs, switchFileLoadedAtMs)} " +
                 "fileLoadedToGeomMs=${delta(switchFileLoadedAtMs, switchGeomAtMs)} " +
