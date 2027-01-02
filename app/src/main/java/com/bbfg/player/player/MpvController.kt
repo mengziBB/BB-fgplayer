@@ -810,6 +810,7 @@ object MpvController {
         val surfaceHash = System.identityHashCode(surface)
         val captureSurface = runCatching { captureReader?.surface }.getOrNull()
         val isCaptureSurface = captureSurface != null && captureSurface === surface
+        val attachStartAt = SystemClock.elapsedRealtime()
         DiagLog.log(
             "surface",
             "attachMpvTo hash=$surfaceHash captureHash=${captureSurface?.let { System.identityHashCode(it) } ?: "none"} " +
@@ -827,21 +828,27 @@ object MpvController {
         // rotate filter while it reconfigures, which loses 90° rotation.
         runCatching { mpvCore.attachSurface(surface) }
             .onSuccess {
+                val afterAttachAt = SystemClock.elapsedRealtime()
                 surfaceAttached = true
                 mpvSurface = surface
                 lastSurfaceWidth = width
                 lastSurfaceHeight = height
                 runCatching { mpvCore.setPropertyString("android-surface-size", "${width}x$height") }
+                val afterSizeAt = SystemClock.elapsedRealtime()
+                var voMs = 0L
                 if (changed || appliedVo.isBlank()) {
                     val nextVo = if (changed && appliedVo.isNotBlank()) {
                         if (appliedVo == "gpu,lavfi") "gpu" else "gpu,lavfi"
                     } else {
                         "gpu"
                     }
+                    val voStartAt = SystemClock.elapsedRealtime()
                     runCatching { mpvCore.setPropertyString("vo", nextVo) }
+                    voMs = SystemClock.elapsedRealtime() - voStartAt
                     appliedVo = nextVo
                     DiagLog.log("surface", "mpv VO switch -> $nextVo")
                 }
+                val afterVoAt = SystemClock.elapsedRealtime()
                 // Capture path (FXFG ImageReader) always receives the pure,
                 // unmodified source frame: keepaspect=yes + panscan=0 +
                 // aspect-override=-1. All fit/fill/stretch/16:9/4:3 geometry
@@ -850,18 +857,26 @@ object MpvController {
                 // On the direct display Surface we apply the same mode via mpv
                 // so FXFG-off behaves identically to FXFG-on.
                 applyAspectProperties(capture = isCaptureSurface)
+                val afterAspectAt = SystemClock.elapsedRealtime()
                 runCatching { mpvCore.setPropertyString("force-window", "yes") }
+                val afterForceWindowAt = SystemClock.elapsedRealtime()
                 // mpv 已切到新 Surface，此时才能安全关闭重建前保留的旧捕获 reader。
                 releaseRetiredCaptureReaderIfDetached()
+                val afterRetiredAt = SystemClock.elapsedRealtime()
+                // [2027-01-02 性能] 不再在 VO 重建刚结束的主线程同步读取 6 个 mpv 属性做诊断，
+                // 避免 getPropertyString 阻塞在 mpv 核心/VO 锁上，污染 attachCaptureMs；
+                // 保留各子步骤耗时，便于后续定位真实瓶颈。
                 DiagLog.log(
-                    "surface",
-                    "attachMpvTo props hash=$surfaceHash " +
-                        "current-vo=${safeMpvProperty("current-vo")} " +
-                        "vo-configured=${safeMpvProperty("vo-configured")} " +
-                        "estimated-frame-count=${safeMpvProperty("estimated-frame-count")} " +
-                        "vo-delayed-frame-count=${safeMpvProperty("vo-delayed-frame-count")} " +
-                        "hwdec=${safeMpvProperty("hwdec")} " +
-                        "hwdec-current=${safeMpvProperty("hwdec-current")}",
+                    "switch-perf",
+                    "phase=attach-steps hash=$surfaceHash capture=$isCaptureSurface changed=$changed " +
+                        "size=${width}x$height vo=$appliedVo " +
+                        "attachSurfaceMs=${afterAttachAt - attachStartAt} " +
+                        "sizePropMs=${afterSizeAt - afterAttachAt} " +
+                        "voMs=$voMs " +
+                        "aspectMs=${afterAspectAt - afterVoAt} " +
+                        "forceWindowMs=${afterForceWindowAt - afterAspectAt} " +
+                        "retiredMs=${afterRetiredAt - afterForceWindowAt} " +
+                        "totalMs=${afterRetiredAt - attachStartAt}",
                 )
             }
             .onFailure {
