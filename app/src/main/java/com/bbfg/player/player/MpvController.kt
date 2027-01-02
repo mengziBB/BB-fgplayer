@@ -199,6 +199,10 @@ object MpvController {
     @Volatile private var switchGeomAtMs = -1L
     @Volatile private var switchDecisionAtMs = -1L
     @Volatile private var switchFirstNewFrameAtMs = -1L
+    @Volatile private var switchLsfgInitStartAtMs = -1L
+    @Volatile private var switchLsfgInitReadyAtMs = -1L
+    @Volatile private var switchSurfaceReadyAtMs = -1L
+    @Volatile private var switchGateReleaseAtMs = -1L
     private var switchMode = "rebuild"
     private var switchReason = ""
     private var switchKey = ""
@@ -1081,6 +1085,10 @@ object MpvController {
         switchGeomAtMs = -1L
         switchDecisionAtMs = -1L
         switchFirstNewFrameAtMs = -1L
+        switchLsfgInitStartAtMs = -1L
+        switchLsfgInitReadyAtMs = -1L
+        switchSurfaceReadyAtMs = -1L
+        switchGateReleaseAtMs = -1L
         switchMode = "rebuild"
         switchReason = reason
         switchKey = ""
@@ -1522,6 +1530,7 @@ object MpvController {
         } else {
             0L
         }
+        val initSwitchGen = loadGeneration
         executor().execute {
             val setupStartNs = SystemClock.elapsedRealtime()
             val thread = HandlerThread("lsfg-capture").apply { start() }
@@ -1749,6 +1758,13 @@ object MpvController {
             // can request a restart while the previous init is still running;
             // destroying that context underneath it leaves the output
             // surface frozen or black until the app is restarted.
+            // [2027-01-02 诊断] 记录 FXFG 初始化阶段耗时，便于定位跨比例重建瓶颈
+            val initStartAt = SystemClock.elapsedRealtime()
+            if (initSwitchGen == loadGeneration) switchLsfgInitStartAtMs = initStartAt
+            DiagLog.log(
+                "switch-perf",
+                "gen=$initSwitchGen phase=lsfg-init-start capture=${captureW}x$captureH mult=${multiplier}x",
+            )
             val rc = synchronized(lsfgNativeLock) {
                 LsfgFramegen.init(
                     ctx,
@@ -1759,6 +1775,12 @@ object MpvController {
                     periodNs,
                 )
             }
+            val initReadyAt = SystemClock.elapsedRealtime()
+            if (initSwitchGen == loadGeneration) switchLsfgInitReadyAtMs = initReadyAt
+            DiagLog.log(
+                "switch-perf",
+                "gen=$initSwitchGen phase=lsfg-init-ready rc=$rc elapsedMs=${initReadyAt - initStartAt}",
+            )
             if (token != lsfgToken) {
                 synchronized(lsfgNativeLock) {
                     cleanupCapture()
@@ -3190,10 +3212,15 @@ object MpvController {
         DiagLog.log(
             "switch-perf",
             "gen=$loadGeneration mode=${switchMode} reason=${switchReason} " +
+                "prefetchKnownSize=unknown " +
+                "lsfgInitStartToReadyMs=${delta(switchLsfgInitStartAtMs, switchLsfgInitReadyAtMs)} " +
                 "loadToFileLoadedMs=${delta(switchStartAtMs, switchFileLoadedAtMs)} " +
                 "fileLoadedToGeomMs=${delta(switchFileLoadedAtMs, switchGeomAtMs)} " +
                 "geomToDecisionMs=${delta(switchGeomAtMs, switchDecisionAtMs)} " +
+                "geomToSurfaceReadyMs=${delta(switchGeomAtMs, switchSurfaceReadyAtMs)} " +
+                "geomToGateReleaseMs=${delta(switchGeomAtMs, switchGateReleaseAtMs)} " +
                 "decisionToFirstNewFrameMs=${delta(switchDecisionAtMs, switchFirstNewFrameAtMs)} " +
+                "gateReleaseToRevealMs=${delta(switchGateReleaseAtMs, now)} " +
                 "firstNewFrameToRevealMs=${delta(switchFirstNewFrameAtMs, now)} " +
                 "totalMs=${delta(switchStartAtMs, now)} key=$switchKey revealReason=$reason",
         )
@@ -3335,6 +3362,7 @@ object MpvController {
         if (width <= 0 || height <= 0) return
         if (!surfaceLayoutMatchesGateTarget(width, height)) return
         awaitingSurfaceLayout = false
+        switchSurfaceReadyAtMs = SystemClock.elapsedRealtime()
         DiagLog.log(
             "first-frame-gate",
             "surface-ready gen=$loadGeneration size=${width}x$height aspect=${_state.value.aspectMode}",
@@ -3377,6 +3405,7 @@ object MpvController {
         if (firstFrameGateReleased) return
         cancelFirstFrameGateTimeout()
         firstFrameGateReleased = true
+        switchGateReleaseAtMs = SystemClock.elapsedRealtime()
         val resume = autoResumeAfterGeometry
         autoResumeAfterGeometry = false
         if (!awaitingVisibleFrame) {

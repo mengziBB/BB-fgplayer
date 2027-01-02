@@ -117,6 +117,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -216,6 +217,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         mutableStateOf(request)
     }
     val activeRequest = currentRequest ?: request
+    // onDispose 闭包只创建一次，必须读取最新一集的请求地址，避免退出时把进度写回首集
+    val latestActiveRequest by rememberUpdatedState(activeRequest)
     var siblings by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var siblingIndex by remember { mutableStateOf(-1) }
     var loaded by remember { mutableStateOf(false) }
@@ -518,6 +521,22 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         MpvController.setSpeed(longPressPrevSpeed)
     }
 
+    /** [2027-01-02 历史进度修复] 在切换/重载导致 MpvController 位置清零前，先快照并落盘当前集进度。 */
+    fun persistCurrentProgress(flush: Boolean = true) {
+        val req = activeRequest
+        val s = MpvController.state.value
+        val position = MpvController.currentPositionSec()
+        runCatching {
+            settings.updateHistoryPosition(
+                req.url,
+                historyPosition(position, s.duration, s.eof),
+                s.duration,
+                allowZero = isPlaybackFinished(position, s.duration, s.eof),
+                flush = flush,
+            )
+        }
+    }
+
     fun playEpisode(entry: MediaEntry, allEntries: List<MediaEntry> = siblings) {
         // [2027-01-01 切集体验修复] 先隐藏 UI 与面板，等待淡出动画结束后再开始播放
         val uiWasVisible = controlsVisible || sheet != PlayerSheet.None || unlockButtonVisible
@@ -540,6 +559,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             }
             return
         }
+        // [2027-01-02 历史进度修复] 切集前先保存当前集进度，避免随后 load() 清零位置与 finally 竞态
+        persistCurrentProgress(flush = true)
         // [T06] 播放列表 / 所有视频队列切集时保留 playlistId / fromAllVideos 语义
         val inPlaylist = activeRequest.playlistId != null
         val key = if (inPlaylist) {
@@ -802,8 +823,8 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
     }
 
     // Record playback history and keep the resume position up to date.
-    // Writes are throttled to 30s (plus pause/eof/exit) instead of rewriting
-    // the whole JSON list every 10 seconds while playing.
+    // Writes are throttled to 15s (plus pause/eof/exit) instead of rewriting
+    // the whole JSON list every 5 seconds while playing.
     LaunchedEffect(activeRequest.url) {
         val req = activeRequest
         val url = req.url
@@ -829,18 +850,21 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 val pauseEdge = s.paused && !wasPaused
                 val eofEdge = s.eof && !lastEof
                 lastEof = s.eof
-                // [2027-01-01 优化 06] 仅 30s 周期 / 暂停切换沿 / EOF 时写入，暂停期间不再每 5s 重写整份历史 JSON
-                if (now - lastWriteAt >= 30_000L || pauseEdge || eofEdge) {
+                // [2027-01-02 历史进度修复] 周期写入缩短到 15s；暂停/EOF 沿同步 flush，避免退出/强杀丢失
+                if (now - lastWriteAt >= 15_000L || pauseEdge || eofEdge) {
                     if (lastPosition > 0.0 || lastDuration > 0.0) {
                         lastWriteAt = now
                         val snapshotPosition = lastPosition
                         val snapshotDuration = lastDuration
                         val snapshotEof = lastEof
+                        val snapshotFinished = isPlaybackFinished(snapshotPosition, snapshotDuration, snapshotEof)
                         withContext(Dispatchers.IO) {
                             settings.updateHistoryPosition(
                                 url,
                                 historyPosition(snapshotPosition, snapshotDuration, snapshotEof),
                                 snapshotDuration,
+                                allowZero = snapshotFinished,
+                                flush = pauseEdge || eofEdge,
                             )
                         }
                     }
@@ -848,16 +872,25 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 wasPaused = s.paused
             }
         } finally {
-            // [2027-01-01 优化 01] 退出/切集时读取实时精确进度，不再使用最多 5 秒前的循环采样
-            val snapshotPosition = MpvController.currentPositionSec()
+            // 退出/切集时可能已被 MpvController.load()/stop() 清零：回退到循环缓存的最近进度，
+            // 仍为 0 时由 SettingsStore 的 allowZero=false 保护，绝不覆盖已有正进度。
+            val livePosition = MpvController.currentPositionSec()
             val snapshotState = MpvController.state.value
             val snapshotDuration = snapshotState.duration.takeIf { it > 0.0 } ?: lastDuration
             val snapshotEof = snapshotState.eof
+            val snapshotPosition = if (livePosition <= 0.0 && !snapshotEof && lastPosition > 0.0) {
+                lastPosition
+            } else {
+                livePosition
+            }
+            val snapshotFinished = isPlaybackFinished(snapshotPosition, snapshotDuration, snapshotEof)
             withContext(NonCancellable + Dispatchers.IO) {
                 settings.updateHistoryPosition(
                     url,
                     historyPosition(snapshotPosition, snapshotDuration, snapshotEof),
                     snapshotDuration,
+                    allowZero = snapshotFinished,
+                    flush = true,
                 )
             }
         }
@@ -876,7 +909,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
         val req = activeRequest
         // [2026-12-29 起播闪烁修复] 单曲循环不重载文件（避免清零几何/重启 FXFG 造成形变闪烁）
         if (playbackMode == PlaybackMode.SINGLE_LOOP) {
-            settings.updateHistoryPosition(req.url, 0.0, state.duration)
+            settings.updateHistoryPosition(
+                req.url, 0.0, state.duration,
+                allowZero = true, flush = true,
+            )
             MpvController.seekTo(0.0)
             MpvController.setPause(false)
             return@LaunchedEffect
@@ -887,7 +923,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             }.getOrDefault(emptyList())
         }
         val next = nextEntryForMode(list, req) ?: return@LaunchedEffect
-        settings.updateHistoryPosition(req.url, 0.0, state.duration)
+        settings.updateHistoryPosition(
+            req.url, 0.0, state.duration,
+            allowZero = true, flush = true,
+        )
         if (list !== siblings) siblings = list
         playEpisode(next, list)
     }
@@ -946,7 +985,10 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
             }.getOrDefault(emptyList())
         }
         val next = nextEntryForMode(list, req)
-        settings.updateHistoryPosition(req.url, 0.0, duration)
+        settings.updateHistoryPosition(
+            req.url, 0.0, duration,
+            allowZero = true, flush = true,
+        )
         if (next != null) {
             if (list !== siblings) siblings = list
             showHint("已跳过片尾，播放下一集")
@@ -1071,12 +1113,18 @@ fun PlayerScreen(request: PlayerRequest, onBack: () -> Unit) {
                 w.attributes = lp
             }
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            // [2027-01-02 历史进度修复] 必须在前方 detachSurface()/stop() 清零位置前同步快照并落盘；
+            // 使用 rememberUpdatedState 跟踪最新一集的 URL，且 allowZero 只对真实播完为 true。
             runCatching {
                 val s = MpvController.state.value
+                val position = MpvController.currentPositionSec()
+                val finished = isPlaybackFinished(position, s.duration, s.eof)
                 settings.updateHistoryPosition(
-                    activeRequest.url,
-                    historyPosition(MpvController.currentPositionSec(), s.duration, s.eof),
+                    latestActiveRequest.url,
+                    historyPosition(position, s.duration, s.eof),
                     s.duration,
+                    allowZero = finished,
+                    flush = true,
                 )
             }
             MpvController.detachSurface()
@@ -1947,10 +1995,14 @@ private fun playbackModeIcon(mode: PlaybackMode) = when (mode) {
     PlaybackMode.LIST_LOOP -> Icons.Rounded.Repeat
 }
 
+private fun isPlaybackFinished(position: Double, duration: Double, eof: Boolean): Boolean {
+    if (eof) return true
+    if (!position.isFinite() || position <= 0.0 || !duration.isFinite() || duration <= 0.0) return false
+    return position >= duration - 5.0 || position / duration >= 0.95
+}
+
 private fun historyPosition(position: Double, duration: Double, eof: Boolean): Double {
-    if (eof) return 0.0
-    if (duration <= 0.0) return position.coerceAtLeast(0.0)
-    if (position >= duration - 5.0 || position / duration >= 0.95) return 0.0
+    if (isPlaybackFinished(position, duration, eof)) return 0.0
     return position.coerceAtLeast(0.0)
 }
 

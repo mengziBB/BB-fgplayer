@@ -387,7 +387,7 @@ class SettingsStore(context: Context) {
     }
 
     @Synchronized
-    private fun saveHistory(list: List<HistoryEntry>) {
+    private fun saveHistory(list: List<HistoryEntry>, flush: Boolean = false) {
         val limited = list.take(120)
         historyCache = limited
         val arr = JSONArray()
@@ -403,7 +403,8 @@ class SettingsStore(context: Context) {
                 },
             )
         }
-        prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
+        val editor = prefs.edit().putString(KEY_HISTORY, arr.toString())
+        if (flush) editor.commit() else editor.apply()
     }
 
     @Synchronized
@@ -421,17 +422,24 @@ class SettingsStore(context: Context) {
     }
 
     @Synchronized
-    fun updateHistoryPosition(url: String, position: Double, duration: Double) {
+    fun updateHistoryPosition(
+        url: String,
+        position: Double,
+        duration: Double,
+        allowZero: Boolean = false,
+        flush: Boolean = false,
+    ) {
         val list = history()
         val idx = list.indexOfFirst { it.url == url }
         if (idx < 0) return
+        val existing = list[idx]
         val updated = list.toMutableList()
-        updated[idx] = updated[idx].copy(
-            position = position.coerceAtLeast(0.0),
-            duration = if (duration > 0) duration else updated[idx].duration,
+        updated[idx] = existing.copy(
+            position = resolveHistoryPosition(existing.position, position, allowZero),
+            duration = if (duration > 0) duration else existing.duration,
             updatedAt = System.currentTimeMillis(),
         )
-        saveHistory(updated)
+        saveHistory(updated, flush)
     }
 
     @Synchronized
@@ -953,4 +961,16 @@ class SettingsStore(context: Context) {
             ),
         ).mapIndexed { i, m -> m.copy(sortOrder = i) }
     }
+}
+/** 防止 MpvController 重置进度后异步 finally 将已有有效历史进度误覆盖为 0.0。 */
+internal fun resolveHistoryPosition(
+    existingPosition: Double,
+    incomingPosition: Double,
+    allowZero: Boolean,
+): Double {
+    val incoming = incomingPosition.coerceAtLeast(0.0)
+    if (!allowZero && incoming <= 0.0 && existingPosition > 0.0) {
+        return existingPosition
+    }
+    return incoming
 }
