@@ -513,8 +513,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     ChoiceChips(
                         options = listOf(
-                            SettingsStore.ORIENTATION_AUTO to "跟随视频",
                             SettingsStore.ORIENTATION_SYSTEM to "跟随系统",
+                            SettingsStore.ORIENTATION_AUTO to "跟随视频",
                             SettingsStore.ORIENTATION_LANDSCAPE to "横屏",
                             SettingsStore.ORIENTATION_PORTRAIT to "竖屏",
                         ),

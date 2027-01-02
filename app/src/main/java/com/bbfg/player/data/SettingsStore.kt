@@ -813,7 +813,7 @@ class SettingsStore(context: Context) {
     }
 
     // ---------------- Theme ----------------
-    fun dynamicColor(): Boolean = prefs.getBoolean(KEY_DYNAMIC, true)
+    fun dynamicColor(): Boolean = prefs.getBoolean(KEY_DYNAMIC, false)
     fun setDynamicColor(v: Boolean) = prefs.edit().putBoolean(KEY_DYNAMIC, v).apply()
     fun darkMode(): Int = prefs.getInt(KEY_DARK, 0)
     fun setDarkMode(v: Int) = prefs.edit().putInt(KEY_DARK, v).apply()

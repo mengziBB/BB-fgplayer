@@ -40,7 +40,7 @@ data class SettingsUiState(
     val autoNextEnabled: Boolean = true,
     val orientationMode: String = SettingsStore.ORIENTATION_SYSTEM,
     val backgroundPlayMode: String = SettingsStore.BACKGROUND_PAUSE,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val darkMode: Int = 0,
     val framegenAvailable: Boolean = false,
     val framegenVersion: String = "",
@@ -352,15 +352,15 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun resetAppearanceDefaults() {
         settings.setFpsOverlayEnabled(true)
         settings.setFpsOverlayPosition(SettingsStore.FPS_POSITION_TOP_RIGHT)
-        settings.setDynamicColor(true)
+        settings.setDynamicColor(false)
         settings.setDarkMode(0)
-        ThemeState.dynamic.value = true
+        ThemeState.dynamic.value = false
         ThemeState.darkMode.value = 0
         _state.update {
             it.copy(
                 fpsOverlayEnabled = true,
                 fpsOverlayPosition = SettingsStore.FPS_POSITION_TOP_RIGHT,
-                dynamicColor = true,
+                dynamicColor = false,
                 darkMode = 0,
             )
         }

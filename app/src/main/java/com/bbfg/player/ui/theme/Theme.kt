@@ -75,7 +75,7 @@ private val LightColors = lightColorScheme(
 @Composable
 fun LsfgTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
