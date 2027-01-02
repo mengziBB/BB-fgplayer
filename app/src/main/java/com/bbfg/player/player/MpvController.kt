@@ -147,6 +147,8 @@ object MpvController {
     private var thermalListener: Any? = null
 
     @Volatile private var captureReader: ImageReader? = null
+    // [2027-01-02 方案A] 异比例重建时 mpv 暂留在旧捕获 ImageReader 上，等新捕获面提交后再关闭旧 reader。
+    @Volatile private var retiredCaptureReader: ImageReader? = null
     @Volatile private var captureThread: HandlerThread? = null
     // Lightweight, rate-limited capture diagnostics. Summaries are logged on
     // the first callback and every 60th callback; exceptions only on the first
@@ -849,6 +851,8 @@ object MpvController {
                 // so FXFG-off behaves identically to FXFG-on.
                 applyAspectProperties(capture = isCaptureSurface)
                 runCatching { mpvCore.setPropertyString("force-window", "yes") }
+                // mpv 已切到新 Surface，此时才能安全关闭重建前保留的旧捕获 reader。
+                releaseRetiredCaptureReaderIfDetached()
                 DiagLog.log(
                     "surface",
                     "attachMpvTo props hash=$surfaceHash " +
@@ -879,6 +883,7 @@ object MpvController {
         runCatching { mpvCore.detachSurface() }
         surfaceAttached = false
         mpvSurface = null
+        closeRetiredCaptureReader()
         appliedVo = ""
         lastSurfaceWidth = 0
         lastSurfaceHeight = 0
@@ -1493,6 +1498,9 @@ object MpvController {
         // video stays sideways even after the gpu VO is reattached.
         // [2027-01-02 细分诊断] 分别记录旧 FXFG 销毁、attachDirect、cleanup 耗时
         val syncGen = loadGeneration
+        val oldCaptureSurface = captureReader?.let { r -> runCatching { r.surface }.getOrNull() }
+        val oldCaptureAttached = surfaceAttached && oldCaptureSurface != null &&
+            mpvSurface != null && mpvSurface === oldCaptureSurface
         val stopStartAt = SystemClock.elapsedRealtime()
         stopLsfgInternal(detachMpv = false)
         val stopEndAt = SystemClock.elapsedRealtime()
@@ -1501,15 +1509,28 @@ object MpvController {
         val alreadyOnDisplay = surfaceAttached && captureReader == null &&
             mpvSurface != null && mpvSurface === displaySurface &&
             displaySurface?.isValid == true
+        // [2027-01-02 方案A] 异比例热重建：旧 FXFG 已销毁，但 mpv 仍可留在旧捕获 Surface 上；
+        // 跳过 attachDirect 中转（约 160~360ms 的 VO 重建），等新 reader 就绪后直接 attach 到新捕获面。
+        // 同时保留旧 reader 打开，直到 mpv 真正切走后再关闭，避免 mpv 写入已关闭 Surface。
+        val retainOldCapture = !alreadyOnDisplay && oldCaptureAttached && captureReader != null
         var attachDirectMs = -1L
-        if (!alreadyOnDisplay) {
+        if (!alreadyOnDisplay && !retainOldCapture) {
             val attachStartAt = SystemClock.elapsedRealtime()
             attachDirect()
             attachDirectMs = SystemClock.elapsedRealtime() - attachStartAt
         }
         val cleanupStartAt = SystemClock.elapsedRealtime()
-        cleanupCapture()
-        val cleanupMs = SystemClock.elapsedRealtime() - cleanupStartAt
+        var cleanupMs = 0L
+        if (retainOldCapture) {
+            closeRetiredCaptureReader()
+            retiredCaptureReader = captureReader
+            captureReader = null
+            captureThread = null
+            cleanupMs = SystemClock.elapsedRealtime() - cleanupStartAt
+        } else {
+            cleanupCapture()
+            cleanupMs = SystemClock.elapsedRealtime() - cleanupStartAt
+        }
         val stopDestroyMs = stopEndAt - stopStartAt
         if (syncGen == loadGeneration) {
             switchStopDestroyMs = stopDestroyMs
@@ -1519,7 +1540,7 @@ object MpvController {
         DiagLog.log(
             "switch-perf",
             "gen=$syncGen phase=start-sync stopDestroyMs=$stopDestroyMs attachDirectMs=$attachDirectMs " +
-                "cleanupMs=$cleanupMs skipAttach=$alreadyOnDisplay",
+                "cleanupMs=$cleanupMs skipAttach=$alreadyOnDisplay retainOldCapture=$retainOldCapture",
         )
         val token = ++lsfgToken
         val activeConfig = activeFgConfig()
@@ -2068,6 +2089,20 @@ object MpvController {
         captureThread = null
         lsfgWidth = 0
         lsfgHeight = 0
+    }
+
+    private fun closeRetiredCaptureReader() {
+        val old = retiredCaptureReader ?: return
+        retiredCaptureReader = null
+        runCatching { old.setOnImageAvailableListener(null, null) }
+        runCatching { old.close() }
+        DiagLog.logLazy("surface") { "retired capture reader closed hash=${System.identityHashCode(old)}" }
+    }
+
+    private fun releaseRetiredCaptureReaderIfDetached() {
+        val old = retiredCaptureReader ?: return
+        val oldSurface = runCatching { old.surface }.getOrNull()
+        if (mpvSurface !== oldSurface) closeRetiredCaptureReader()
     }
 
     private fun stopLsfgInternal(detachMpv: Boolean = true) {
